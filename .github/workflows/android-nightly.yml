@@ -1,0 +1,123 @@
+name: Android Nightly
+# Nightly Android emulator availability run (#57). Separate from the
+# per-PR check/docs/docker gate in ci.yml — desktop CI is unchanged.
+# Proves WebGL2/WebGPU context availability + page execution on an
+# emulator with KVM; host/SwiftShader-backed, so NOT a perf gate
+# (see docs/CI-CD.md "Android nightly"). M1 sign-off stays manual:
+# desktop Chrome + iPhone (#46).
+on:
+  schedule:
+    # 03:00 UTC nightly.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  android-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # KVM device permissions (reactivecircus/android-emulator-runner
+      # docs): grant the runner user access to /dev/kvm, then re-login
+      # is unnecessary because the action runs in the same shell env
+      # after this step via the udev rule + group add below.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload
+          sudo udevadm trigger --name-match=99-kvm.rules
+          sudo adduser "$USER" kvm || true
+          sudo -s ENV="PATH=$PATH" bash -c 'ls -l /dev/kvm || true'
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      # Serve the repo from the host so the emulator reaches the pages
+      # via the emulator's host alias 10.0.2.2. Background job; the
+      # emulator-runner step below outlives it in the same runner.
+      - name: Start static file server
+        run: |
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http-server.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8000/spikes/m0/index.html >/dev/null
+          curl -fsS http://127.0.0.1:8000/apps/web/demo.html >/dev/null
+
+      - name: Android emulator — probe + demo
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel
+          disable-animations: true
+          disable-network: false
+          emulator-options: "-no-window -gpu swiftshader -no-audio -no-boot-animation"
+          script: |
+            set -eux
+            adb wait-for-device
+            adb shell input keyevent 3 || true
+            open_page() {
+              adb shell am start -a android.intent.action.VIEW \
+                -d "http://10.0.2.2:8000/$1" \
+                -t "text/html" \
+                com.google.android.apps.chrome/com.google.android.apps.chrome.main.Main || true
+              sleep 25
+              adb shell screencap -p > "$2"
+              adb shell dumpsys gfxinfo com.google.android.apps.chrome > "$3" || true
+            }
+            open_page spikes/m0/index.html nightly-probe.png nightly-probe-gfxinfo.txt
+            open_page apps/web/demo.html nightly-demo.png nightly-demo-gfxinfo.txt
+            adb logcat -d > nightly-logcat.txt || true
+            test -s nightly-probe.png
+            test -s nightly-demo.png
+
+      # fps/draw-call assertion (#57 acceptance): parse the gfxinfo dumps
+      # into nightly-fps-drawcalls.log; fails the job if either page
+      # rendered zero frames or fps<=0 (90th-percentile frame time).
+      - name: Assert fps / draw-calls from gfxinfo
+        run: |
+          python3 scripts/nightly-assert.py \
+            --probe nightly-probe-gfxinfo.txt \
+            --demo nightly-demo-gfxinfo.txt \
+            --out nightly-fps-drawcalls.log
+          cat nightly-fps-drawcalls.log
+
+      - name: Upload nightly artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-nightly
+          path: |
+            nightly-probe.png
+            nightly-demo.png
+            nightly-probe-gfxinfo.txt
+            nightly-demo-gfxinfo.txt
+            nightly-logcat.txt
+            nightly-fps-drawcalls.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Failure opens/updates a single nightly issue instead of only
+      # failing silently; the fps/draw-call log and gfxinfo stay attached
+      # via the artifact above. `gh` is preinstalled on ubuntu-latest.
+      - name: Open/update nightly failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create nightly --color "d73a49" --description "Android nightly" || true
+          title="[nightly] Android emulator failure"
+          existing=$(gh issue list --label nightly --state open --search "$title" --json number --jq '.[0].number // empty')
+          body="Nightly Android emulator run failed (run ${{ github.run_id }}, ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+          See the \`android-nightly\` artifact (14-day retention) for
+          nightly-probe/demo.png, gfxinfo dumps, logcat, and
+          nightly-fps-drawcalls.log (frames / fps>0 / draw-calls assertion).
+          The emulator run is availability+regression only (SwiftShader) —
+          not a perf gate; see docs/CI-CD.md \"Android nightly\"."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --label nightly --body "$body"
+          fi
