@@ -17,3 +17,4 @@ export * from "./pbr";
 export * from "./primitives";
 export * from "./renderer";
 export * from "./shaders";
+export * from "./smoke-demo";

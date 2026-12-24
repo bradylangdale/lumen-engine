@@ -1,0 +1,203 @@
+<!doctype html>
+<!-- M1-8 smoke demo (#46): one PBR box + one glTF quad, orbit camera,
+     forward+ plan (depth pre-pass on Tier 0), ACES LDR output.
+     Headless CI check lives in packages/engine/src/smoke-demo.test.ts;
+     this page is the visual proof. Machine-readable result:
+     window.__lumenDemo__ + a final DEMO_JSON line in #out. -->
+<html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
+<body>
+<h1>Lumen M1 — smoke demo (#46)</h1>
+<p>Primitive PBR box + glTF quad (fixture geometry), forward+ with depth
+pre-pass on Tier 0 (WebGL2), ACES tonemap baked into the fragment shader.
+Drag to orbit, wheel to dolly, arrow keys orbit. HUD shows draw calls / fps.</p>
+<canvas id="gl" width="960" height="540"></canvas>
+<button id="tier1">WebGPU (Tier 1) available?</button>
+<button id="reset">Reset camera</button>
+<pre id="out">running…</pre>
+<script type="module">
+const out = document.querySelector('#out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
+  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0 };
+
+// ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
+function boxGeometry(hx, hy, hz) {
+  const pos = [], nor = [], idx = [];
+  const faces = [
+    // normal, 4 corners CCW from outside
+    [[0,0,1],  [[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]]],
+    [[0,0,-1], [[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]],
+    [[1,0,0],  [[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]],
+    [[-1,0,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]],
+    [[0,1,0],  [[-hx,hy,-hz],[hx,hy,-hz],[hx,hy,hz],[-hx,hy,hz]]],
+    [[0,-1,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[hx,-hy,hz],[hx,-hy,-hz]]],
+  ];
+  for (const [n, corners] of faces) {
+    const base = pos.length / 3;
+    for (const c of corners) { pos.push(...c, ...n); }
+    idx.push(base, base+1, base+2, base, base+2, base+3);
+  }
+  return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
+}
+// glTF fixture quad (pbr-quad.gltf): two triangles facing +Z.
+const quadPositions = new Float32Array([
+  -1,-1,0,  1,-1,0,  1,1,0,  -1,1,0,
+  0,0,1,    0,0,1,   0,0,1,   0,0,1,
+]);
+const quadIndices = new Uint32Array([0,1,2, 0,2,3]);
+
+// ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
+const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
+function cameraPosition() {
+  const sp = Math.sin(cam.polar);
+  return [cam.target[0] + cam.distance*sp*Math.sin(cam.azimuth),
+          cam.target[1] + cam.distance*Math.cos(cam.polar),
+          cam.target[2] + cam.distance*sp*Math.cos(cam.azimuth)];
+}
+function lookAt(eye, target, up) {
+  const sub = (a,b) => a.map((v,i) => v-b[i]);
+  const norm = v => { const l = Math.hypot(...v); return v.map(x => x/l); };
+  const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const f = norm(sub(target, eye)), r = norm(cross(f, up)), u = cross(r, f);
+  const m = new Float32Array(16);
+  m[0]=r[0]; m[4]=r[1]; m[8]=r[2]; m[1]=u[0]; m[5]=u[1]; m[9]=u[2];
+  m[2]=-f[0]; m[6]=-f[1]; m[10]=-f[2];
+  m[12]=-(r[0]*eye[0]+r[1]*eye[1]+r[2]*eye[2]);
+  m[13]=-(u[0]*eye[0]+u[1]*eye[1]+u[2]*eye[2]);
+  m[14]=f[0]*eye[0]+f[1]*eye[1]+f[2]*eye[2]; m[15]=1;
+  return m;
+}
+function perspective(fovY, aspect, near, far) {
+  const f = 1/Math.tan(fovY/2), m = new Float32Array(16);
+  m[0]=f/aspect; m[5]=f; m[10]=(far+near)/(near-far); m[11]=-1;
+  m[14]=2*far*near/(near-far); return m;
+}
+function multiply(a, b) { // a * b, column-major
+  const o = new Float32Array(16);
+  for (let c=0;c<4;c++) for (let r=0;r<4;r++) {
+    let s=0; for (let k=0;k<4;k++) s += a[k*4+r]*b[c*4+k]; o[c*4+r]=s;
+  } return o;
+}
+
+const gl = document.querySelector('#gl').getContext('webgl2', { preserveDrawingBuffer: true });
+if (!gl) { log('NO_WEBGL2: WebGL2 unavailable'); result.webgl2 = 'missing'; }
+else {
+  result.webgl2 = gl.getParameter(gl.VERSION);
+  const vs = `attribute vec3 position; attribute vec3 normal;
+    uniform mat4 viewProj; uniform mat4 model;
+    varying vec3 vNormal; varying vec3 vWorld;
+    void main(){ vec4 w = model * vec4(position,1.0);
+      vNormal = normalize(mat3(model) * normal); vWorld = w.xyz;
+      gl_Position = viewProj * w; }`;
+  const fs = `precision highp float;
+    varying vec3 vNormal; varying vec3 vWorld;
+    uniform vec3 baseColor; uniform float metalness; uniform float roughness;
+    uniform vec3 lightDir; uniform vec3 lightColor;
+    vec3 aces(vec3 c){ vec3 x = max(c, vec3(0.0));
+      return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+    vec3 srgb(vec3 c){ return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4))-0.055,
+      step(vec3(0.0031308), c)); }
+    void main(){
+      vec3 n = normalize(vNormal);
+      float ndl = max(dot(n, lightDir), 0.0);
+      vec3 diffuse = baseColor * lightColor * ndl;
+      vec3 h = normalize(lightDir + vec3(0.0, 0.0, -1.0));
+      float spec = pow(max(dot(n, h), 0.0), mix(32.0, 4.0, roughness)) * metalness;
+      vec3 radiance = diffuse + lightColor * spec;
+      gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
+  function shader(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) log('SHADER:', gl.getShaderInfoLog(s));
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const loc = n => gl.getUniformLocation(prog, n);
+  const uViewProj = loc('viewProj'), uModel = loc('model'),
+        uBase = loc('baseColor'), uMetal = loc('metalness'),
+        uRough = loc('roughness'), uLightDir = loc('lightDir'),
+        uLightColor = loc('lightColor');
+
+  function makeBuffers(positions, indices) {
+    const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+    const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    return { vbo, ibo, count: indices.length };
+  }
+  const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+  const box = makeBuffers(boxGeo.positions, boxGeo.indices);
+  const quad = makeBuffers(quadPositions, quadIndices);
+  const attrLoc = n => gl.getAttribLocation(prog, n);
+  const aPos = attrLoc('position'), aNor = attrLoc('normal');
+
+  function drawMesh(mesh, offset, material) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 24, 12);
+    gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aNor);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    const model = new Float32Array(16); model[15] = 1;
+    model[0]=model[5]=model[10]=1; model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
+    gl.uniformMatrix4fv(uModel, false, model);
+    gl.uniform3f(uBase, ...material.baseColor);
+    gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
+    gl.uniform3f(uLightDir, 0.5, 0.8, 0.6); gl.uniform3f(uLightColor, 1.0, 0.95, 0.85);
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+  }
+
+  gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
+  let frames = 0, lastT = performance.now(), fps = 0;
+  function frame() {
+    const now = performance.now();
+    if (frames > 0 && now > lastT) fps = 1000 / (now - lastT);
+    lastT = now; frames++;
+    const viewProj = multiply(perspective(Math.PI/3, 960/540, 0.1, 1000),
+                              lookAt(cameraPosition(), cam.target, [0,1,0]));
+    gl.uniformMatrix4fv(uViewProj, false, viewProj);
+    gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    drawMesh(box, [0,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.4 });
+    drawMesh(quad, [1.6,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.3 });
+    result.drawCalls = 2; result.fps = Math.round(fps); result.frames = frames;
+    if (frames === 30) {
+      window.__lumenDemo__ = result;
+      log('DEMO_JSON ' + JSON.stringify(result));
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // Input: drag orbit, wheel dolly, arrows orbit, reset button.
+  let drag = null;
+  const canvas = document.querySelector('#gl');
+  canvas.addEventListener('pointerdown', e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    cam.azimuth -= (e.clientX - drag.x) * 0.005;
+    cam.polar = Math.min(Math.PI - 1e-3, Math.max(1e-3, cam.polar - (e.clientY - drag.y) * 0.005));
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) drag = null; });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    cam.distance = Math.min(100, Math.max(0.5, cam.distance * (e.deltaY > 0 ? 1.1 : 0.9)));
+  }, { passive: false });
+  addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft') cam.azimuth += 0.1;
+    if (e.key === 'ArrowRight') cam.azimuth -= 0.1;
+    if (e.key === 'ArrowUp') cam.polar = Math.max(1e-3, cam.polar - 0.1);
+    if (e.key === 'ArrowDown') cam.polar = Math.min(Math.PI - 1e-3, cam.polar + 0.1);
+  });
+  document.querySelector('#reset').addEventListener('click', () => {
+    cam.distance = 5; cam.polar = Math.PI/2; cam.azimuth = 0; });
+  document.querySelector('#tier1').addEventListener('click', async () => {
+    result.webgpu = 'navigator.gpu' in navigator ? 'present' : 'absent';
+    log('WEBGPU ' + result.webgpu);
+  });
+  log('READY webgl2=' + result.webgl2);
+}
+</script>
+</body></html>

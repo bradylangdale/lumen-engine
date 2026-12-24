@@ -77,14 +77,19 @@ docs-only milestones don't exist).
 3. **B option, backlogged** (#47): procedural studio env +
    second textured glTF model — revisit after M1-8, folded into
    the nice-to-haves below.
-4. **Reference perf device** (#51, split out from #47): iPhone
-   smoke vs Android VM vs real mid-range Android. Goal: prove the
-   weakest target (mid-range Android, WebGL2-only, integrated
-   GPU, older WebViews) for the ≥30 fps @720p gate — an iPhone
-   alone proves Safari/WebGL2 + touch, not the tier-0 Android
-   case. PM leaning: iPhone now + Android VM for availability,
-   real device before M1-8 sign-off. #47 stays open until #51
-   is answered.
+4. **Reference perf device** (#51, split out from #47) —
+   **decided 2026-12-24: real devices BACKLOG.** iPhone is the
+   M1 smoke target + feedback at end of milestone; Android
+   skipped for M1 (no real Android required for M1-8 sign-off,
+   numbers labelled iPhone, not a mid-range Android proof).
+   Later: device VMs on the desktop (Android emulator + manual
+   iPhone) for M2. GitHub Actions: no native iPhone runner;
+   Android emulator on ubuntu (google/android-sdk /
+   reactivecircus/android-emulator-runner) is availability-only;
+   real-device cloud (BrowserStack / Sauce Labs / Firebase Test
+   Lab) exists but is pay/credentials — revisit only if a gate
+   needs automating. #47 closed on this decision; #51 stays
+   Backlog, p2.
 
 ## Nice-to-haves (separate, not folded into M1)
 
