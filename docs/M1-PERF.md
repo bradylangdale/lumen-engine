@@ -1,0 +1,37 @@
+# M1 perf note — #46 M1-8 smoke demo
+
+Budget (docs/SCOPE.md): desktop ≥60 fps @1080p, mobile ≥30 fps @720p,
+<100 draw calls. The gate is manual and infrequent (PM, 2026-12-24):
+Brady runs it himself at the end of the milestone; no nightly
+real-device gate, no per-PR perf check. PM hands over a testable demo
+page + `window.__lumen*__` counters; Brady reports fps/draw-calls on
+iPhone (and desktop if useful); PM records the numbers here and
+closes the milestone.
+
+## Headless-verified (this branch, 2026-12-24)
+
+- `apps/web/demo.html` in headless Chrome (SwiftShader, WebGL 2.0):
+  34 frames, `__lumen = {fps: 60, drawCalls: 2, frame: 34,
+  triangles: 14}`, `DEMO_JSON`/`PERF_JSON` published at frame 30.
+  SwiftShader fps is a software-render sanity number, not a device
+  measurement — it proves the page runs, draws, and publishes the
+  contract; it does not prove the ≥60 fps desktop budget.
+- Headless engine tests (`packages/engine/src/smoke-demo.test.ts`):
+  Tier 1 WebGPU single pass, HDR `rgba16float`, 2 draw calls;
+  Tier 0 WebGL2 depth pre-pass + main, LDR ACES, 2 draw calls each;
+  clustered lights over >1 cluster on both backends with identical
+  assignment; cached #42 env feeds metal vs dielectric.
+- Draw calls: **2** (box 12 triangles + glTF quad 2 = 14) — well
+  under the <100 budget on both tiers, headless-verified.
+
+## Pending Brady manual run (M1 sign-off)
+
+| Device | Resolution | fps | draw calls | Date / notes |
+|---|---|---|---|---|
+| Desktop Chrome | 1080p | — | 2 (expected) | pending |
+| iPhone smoke | — | — | 2 (expected) | pending — labelled iPhone, not a mid-range Android proof |
+
+Open `apps/web/demo.html`, wait for `PERF_JSON` in `#out`, then
+record `fps`/`drawCalls` from `window.__lumen` (fps, drawCalls,
+frame, triangles) in the table above. Android is deferred (#51,
+Backlog); device VMs / GitHub Actions emulator evaluation is M2.
