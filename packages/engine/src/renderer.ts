@@ -27,6 +27,13 @@ import type { Backend, BufferHandle, RenderDevice } from "./device";
 import type { Mat4, Vec3 } from "./math";
 import type { Node } from "./node";
 import { type PBRParams, resolveColorTarget } from "./pbr";
+import {
+  DEFAULT_CLUSTER_GRID,
+  type ClusterAssignment,
+  type ClusterGrid,
+  type PointLight,
+  assignLights,
+} from "./clusters";
 import type { GeometryData } from "./primitives";
 import { glslPbrFor, wgslPbrFor } from "./shaders";
 
@@ -73,6 +80,10 @@ export interface FramePlan {
   hdr: boolean;
   /** PBR shader source selected for this backend / target format. */
   shaderSource: string;
+  /** Clustered light assignment (#44), present when lights were given. */
+  clusters?: ClusterAssignment;
+  /** How the cluster layout is produced: compute pass or CPU texture. */
+  clusterMode?: "compute" | "cpu-texture";
 }
 
 export interface RendererStats {
@@ -89,6 +100,10 @@ export interface RendererOptions {
   depthPrepass?: boolean;
   /** Clock for fps measurement; defaults to performance.now. */
   now?: () => number;
+  /** Point lights for clustered culling (#44), in view space (camera at origin, forward -Z). */
+  lights?: readonly PointLight[];
+  /** Froxel grid for #44. Defaults to DEFAULT_CLUSTER_GRID when lights given. */
+  clusterGrid?: ClusterGrid;
 }
 
 interface Entry {
@@ -115,6 +130,8 @@ export class ForwardPlusRenderer {
   private readonly entries: Entry[] = [];
   private readonly depthPrepass: boolean;
   private readonly now: () => number;
+  private readonly lights: readonly PointLight[];
+  private readonly clusterGrid: ClusterGrid | undefined;
   private frame = 0;
   private lastFrameAt: number | null = null;
   private lastFps = 0;
@@ -132,6 +149,8 @@ export class ForwardPlusRenderer {
       options.depthPrepass ??
       (device.kind === "webgl2" || !device.supportsCompute());
     this.now = options.now ?? (() => performance.now());
+    this.lights = options.lights ?? [];
+    this.clusterGrid = options.clusterGrid;
   }
 
   /** Upload a renderable's geometry once and cache its local AABB. */
@@ -208,6 +227,14 @@ export class ForwardPlusRenderer {
         ? wgslPbrFor({ ldr: !target.hdr })
         : glslPbrFor({ ldr: !target.hdr });
 
+    const clusters =
+      this.lights.length > 0
+        ? assignLights(
+            this.lights,
+            this.clusterGrid ?? DEFAULT_CLUSTER_GRID,
+          )
+        : undefined;
+
     return {
       frame: this.frame,
       backend: this.device.kind,
@@ -217,6 +244,14 @@ export class ForwardPlusRenderer {
       colorTargetFormat: target.format,
       hdr: target.hdr,
       shaderSource,
+      ...(clusters
+        ? {
+            clusters,
+            clusterMode: this.device.supportsCompute()
+              ? ("compute" as const)
+              : ("cpu-texture" as const),
+          }
+        : {}),
     };
   }
 
