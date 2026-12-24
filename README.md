@@ -5,7 +5,8 @@ rendering with tiered global illumination, rigid-body physics, and a real
 **Python interpreter for runtime scripting** — one codebase for
 **web, desktop, and mobile**.
 
-Status: **scoping (M0 spike next)** — no engine code yet. Decisions in
+Status: **scoping (M0 spike next)** — no engine code yet. Docs site live at
+<https://bradylangdale.github.io/lumen-engine/>. Decisions in
 [`docs/DECISIONS.md`](docs/DECISIONS.md), plan in
 [`docs/ROADMAP.md`](docs/ROADMAP.md), full scope in
 [`docs/SCOPE.md`](docs/SCOPE.md), coding standards in
