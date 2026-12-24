@@ -59,13 +59,16 @@ three contexts are green and the approval is present. `ping` is
 deliberately not a required context — it reacts to Brady comments
 and reviews, it is not a gate.
 
-Apply / re-apply (as `bradylangdale`):
+Apply / re-apply (as `bradylangdale`; JSON payload, not `-f` — gh
+double-encodes `-f` values and the API wants `restrictions: null`):
 
 ```bash
+# protection.json: {"required_status_checks":{"strict":true,
+#   "contexts":["check","docs","docker"]},
+#   "required_pull_request_reviews":{"required_approving_review_count":1},
+#   "enforce_admins":false,"restrictions":null}
 gh api -X PUT repos/bradylangdale/lumen-engine/branches/main/protection \
-  -f required_status_checks='{"strict":true,"contexts":["check","docs","docker"]}' \
-  -F required_pull_request_reviews='{"required_approving_review_count":1}' \
-  -F enforce_admins=false
+  --input protection.json
 ```
 
 ## Milestone gates
