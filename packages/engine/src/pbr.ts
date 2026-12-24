@@ -18,12 +18,12 @@ import type { Vec3 } from "./math";
 /** sRGB <-> linear transfer functions (IEC 61966-2-1, D65). */
 export function srgbToLinearChannel(c: number): number {
   if (c <= 0.04045) return c / 12.92;
-  return Math.pow((c + 0.055) / 1.055, 2.4);
+  return ((c + 0.055) / 1.055) ** 2.4;
 }
 
 export function linearToSrgbChannel(c: number): number {
   if (c <= 0.0031308) return c * 12.92;
-  return 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return 1.055 * c ** (1 / 2.4) - 0.055;
 }
 
 export function srgbToLinear(rgb: Vec3): Vec3 {
@@ -62,7 +62,11 @@ export function acesFilmChannel(x: number): number {
 }
 
 export function acesFilm(rgb: Vec3): Vec3 {
-  return [acesFilmChannel(rgb[0]), acesFilmChannel(rgb[1]), acesFilmChannel(rgb[2])];
+  return [
+    acesFilmChannel(rgb[0]),
+    acesFilmChannel(rgb[1]),
+    acesFilmChannel(rgb[2]),
+  ];
 }
 
 /**
@@ -100,7 +104,11 @@ export function agxTonemapChannel(x: number): number {
 }
 
 export function agxTonemap(rgb: Vec3): Vec3 {
-  return [agxTonemapChannel(rgb[0]), agxTonemapChannel(rgb[1]), agxTonemapChannel(rgb[2])];
+  return [
+    agxTonemapChannel(rgb[0]),
+    agxTonemapChannel(rgb[1]),
+    agxTonemapChannel(rgb[2]),
+  ];
 }
 
 export type TonemapMode = "aces" | "neutral" | "agx";
@@ -172,13 +180,20 @@ function ggxSmithG1(nDotX: number, alpha: number): number {
   return 1 / (nDotX + Math.sqrt(a * a * (1 - nDotX * nDotX) + nDotX * nDotX));
 }
 
-export function ggxGeometric(nDotV: number, nDotL: number, alpha: number): number {
-  return ggxSmithG1(Math.max(nDotV, 0), alpha) * ggxSmithG1(Math.max(nDotL, 0), alpha);
+export function ggxGeometric(
+  nDotV: number,
+  nDotL: number,
+  alpha: number,
+): number {
+  return (
+    ggxSmithG1(Math.max(nDotV, 0), alpha) *
+    ggxSmithG1(Math.max(nDotL, 0), alpha)
+  );
 }
 
 /** Schlick Fresnel. F0 is the reflectance at normal incidence. */
 export function schlickFresnel(f0: number, vDotH: number): number {
-  return f0 + (1 - f0) * Math.pow(1 - Math.max(0, Math.min(1, vDotH)), 5);
+  return f0 + (1 - f0) * (1 - Math.max(0, Math.min(1, vDotH))) ** 5;
 }
 
 export function dot3(a: Vec3, b: Vec3): number {

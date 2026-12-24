@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  PBR_PRESETS,
   acesFilm,
   applyTonemap,
   directLight,
   ggxDistribution,
   ggxGeometric,
   linearToSrgb,
+  PBR_PRESETS,
   resolveColorTarget,
   schlickFresnel,
   srgbToLinear,
@@ -72,14 +72,20 @@ describe("ACES / tonemap family", () => {
     }
   });
   it("throws on an unknown tonemap mode", () => {
-    expect(() => applyTonemap([1, 1, 1], "reinhard" as never)).toThrow(/unknown tonemap/);
+    expect(() => applyTonemap([1, 1, 1], "reinhard" as never)).toThrow(
+      /unknown tonemap/,
+    );
   });
 });
 
 describe("GGX", () => {
   it("D at NdotH=1 is 1/(π·α²)", () => {
-    expect(near(ggxDistribution(1, 0.01), 1 / (Math.PI * 0.01 * 0.01))).toBe(true);
-    expect(near(ggxDistribution(1, 0.25), 1 / (Math.PI * 0.25 * 0.25))).toBe(true);
+    expect(near(ggxDistribution(1, 0.01), 1 / (Math.PI * 0.01 * 0.01))).toBe(
+      true,
+    );
+    expect(near(ggxDistribution(1, 0.25), 1 / (Math.PI * 0.25 * 0.25))).toBe(
+      true,
+    );
   });
   it("D falls off with grazing NdotH", () => {
     expect(ggxDistribution(0.5, 0.1)).toBeLessThan(ggxDistribution(1, 0.1));
@@ -95,12 +101,24 @@ describe("GGX", () => {
 
 describe("directLight", () => {
   const front: [number, number, number] = [0, 1, 0];
-  const light = { direction: [0, 1, 0] as [number, number, number], color: [1, 1, 1] as [number, number, number] };
-  const plastic = { albedo: [0.5, 0.5, 0.5] as [number, number, number], metalness: 0, roughness: 0.5 };
+  const light = {
+    direction: [0, 1, 0] as [number, number, number],
+    color: [1, 1, 1] as [number, number, number],
+  };
+  const plastic = {
+    albedo: [0.5, 0.5, 0.5] as [number, number, number],
+    metalness: 0,
+    roughness: 0.5,
+  };
 
   it("returns zero for a light behind the surface", () => {
     expect(
-      directLight(front, [0, 1, 0], { ...light, direction: [0, -1, 0] }, plastic),
+      directLight(
+        front,
+        [0, 1, 0],
+        { ...light, direction: [0, -1, 0] },
+        plastic,
+      ),
     ).toEqual([0, 0, 0]);
   });
   it("lights a diffuse surface head-on", () => {
@@ -108,21 +126,33 @@ describe("directLight", () => {
     expect(out[0]).toBeGreaterThan(0);
   });
   it("roughness changes specular strength", () => {
-    const rough = directLight(front, [0, 1, 0], light, { ...plastic, roughness: 0.9 });
-    const smooth = directLight(front, [0, 1, 0], light, { ...plastic, roughness: 0.1 });
+    const rough = directLight(front, [0, 1, 0], light, {
+      ...plastic,
+      roughness: 0.9,
+    });
+    const smooth = directLight(front, [0, 1, 0], light, {
+      ...plastic,
+      roughness: 0.1,
+    });
     expect(rough[0]).not.toBeCloseTo(smooth[0], 6);
   });
   it("metals reflect the base colour as F0", () => {
     const metal = directLight(front, [0, 1, 0], light, {
-      albedo: [1, 0, 0], metalness: 1, roughness: 0.1,
+      albedo: [1, 0, 0],
+      metalness: 1,
+      roughness: 0.1,
     });
     expect(metal[0]).toBeGreaterThan(0);
     // Pure red metal: green/blue F0 = 0, so no diffuse or specular spill.
     expect(metal[1]).toBe(0);
   });
   it("rejects out-of-range factors", () => {
-    expect(() => directLight(front, [0, 1, 0], light, { ...plastic, roughness: 1.2 })).toThrow(/roughness/);
-    expect(() => directLight(front, [0, 1, 0], light, { ...plastic, metalness: -0.1 })).toThrow(/metalness/);
+    expect(() =>
+      directLight(front, [0, 1, 0], light, { ...plastic, roughness: 1.2 }),
+    ).toThrow(/roughness/);
+    expect(() =>
+      directLight(front, [0, 1, 0], light, { ...plastic, metalness: -0.1 }),
+    ).toThrow(/metalness/);
   });
 });
 
@@ -145,7 +175,9 @@ describe("cheat-sheet presets", () => {
   });
   it("every preset validates", () => {
     for (const preset of Object.values(PBR_PRESETS)) {
-      expect(() => validatePBRParams({ albedo: [0.5, 0.5, 0.5], ...preset })).not.toThrow();
+      expect(() =>
+        validatePBRParams({ albedo: [0.5, 0.5, 0.5], ...preset }),
+      ).not.toThrow();
     }
   });
 });
@@ -153,12 +185,18 @@ describe("cheat-sheet presets", () => {
 describe("resolveColorTarget", () => {
   it("WebGPU + HDR -> rgba16float, tonemap at display", () => {
     expect(resolveColorTarget({ backend: "webgpu", hdr: true })).toEqual({
-      format: "rgba16float", hdr: true, tonemapInShader: false, requiresColorBufferFloat: false,
+      format: "rgba16float",
+      hdr: true,
+      tonemapInShader: false,
+      requiresColorBufferFloat: false,
     });
   });
   it("WebGPU without HDR -> rgba8unorm, tonemap baked", () => {
     expect(resolveColorTarget({ backend: "webgpu", hdr: false })).toEqual({
-      format: "rgba8unorm", hdr: false, tonemapInShader: true, requiresColorBufferFloat: false,
+      format: "rgba8unorm",
+      hdr: false,
+      tonemapInShader: true,
+      requiresColorBufferFloat: false,
     });
   });
   it("WebGL2 + HDR -> float target needing EXT_color_buffer_float", () => {
@@ -167,7 +205,9 @@ describe("resolveColorTarget", () => {
     expect(d.requiresColorBufferFloat).toBe(true);
   });
   it("WebGL2 without HDR -> rgba8unorm fallback", () => {
-    expect(resolveColorTarget({ backend: "webgl2", hdr: false }).format).toBe("rgba8unorm");
+    expect(resolveColorTarget({ backend: "webgl2", hdr: false }).format).toBe(
+      "rgba8unorm",
+    );
   });
 });
 
@@ -193,18 +233,36 @@ describe("shader pair", () => {
     expect(s).toContain("acesFilm");
   });
   it("LDR defines bake tonemap + sRGB encode, HDR defines do not", () => {
-    expect(wgslPbrFor({ ldr: true })).toContain("const LUMEN_LDR: bool = true;");
-    expect(wgslPbrFor({ ldr: false })).toContain("const LUMEN_LDR: bool = false;");
+    expect(wgslPbrFor({ ldr: true })).toContain(
+      "const LUMEN_LDR: bool = true;",
+    );
+    expect(wgslPbrFor({ ldr: false })).toContain(
+      "const LUMEN_LDR: bool = false;",
+    );
     expect(glslPbrFor({ ldr: true })).toContain("#define LUMEN_LDR");
     expect(glslPbrFor({ ldr: false })).not.toContain("#define LUMEN_LDR");
-    expect(glslPbrFor({ ldr: true })).toContain("linearToSrgb(applyTonemap(radiance))");
+    expect(glslPbrFor({ ldr: true })).toContain(
+      "linearToSrgb(applyTonemap(radiance))",
+    );
   });
   it("debug tonemap selection is a compile-time define in both languages", () => {
-    expect(wgslPbrFor({ ldr: false, tonemap: "neutral" })).toContain("const LUMEN_TONEMAP: i32 = 1;");
-    expect(wgslPbrFor({ ldr: false, tonemap: "agx" })).toContain("const LUMEN_TONEMAP: i32 = 2;");
-    expect(wgslPbrFor({ ldr: false })).toContain("const LUMEN_TONEMAP: i32 = 0;");
-    expect(glslPbrFor({ ldr: false, tonemap: "neutral" })).toContain("#define LUMEN_TONEMAP_NEUTRAL");
-    expect(glslPbrFor({ ldr: false, tonemap: "agx" })).toContain("#define LUMEN_TONEMAP_AGX");
-    expect(glslPbrFor({ ldr: false })).not.toContain("#define LUMEN_TONEMAP_NEUTRAL");
+    expect(wgslPbrFor({ ldr: false, tonemap: "neutral" })).toContain(
+      "const LUMEN_TONEMAP: i32 = 1;",
+    );
+    expect(wgslPbrFor({ ldr: false, tonemap: "agx" })).toContain(
+      "const LUMEN_TONEMAP: i32 = 2;",
+    );
+    expect(wgslPbrFor({ ldr: false })).toContain(
+      "const LUMEN_TONEMAP: i32 = 0;",
+    );
+    expect(glslPbrFor({ ldr: false, tonemap: "neutral" })).toContain(
+      "#define LUMEN_TONEMAP_NEUTRAL",
+    );
+    expect(glslPbrFor({ ldr: false, tonemap: "agx" })).toContain(
+      "#define LUMEN_TONEMAP_AGX",
+    );
+    expect(glslPbrFor({ ldr: false })).not.toContain(
+      "#define LUMEN_TONEMAP_NEUTRAL",
+    );
   });
 });
