@@ -135,11 +135,15 @@ function sampleEquirect(
   const [u, v] = directionToEquirectUV(dir);
   const x = (((u % 1) + 1) % 1) * source.width - 0.5;
   const y = Math.min(source.height - 1, Math.max(0, v * source.height - 0.5));
-  const x0 = Math.floor(x);
-  const x1 = (((x0 + 1) % source.width) + source.width) % source.width;
+  // Wrap x0 into range: x can be -0.5 when u is near 0, so floor(x) is
+  // -1; reading d[(-1)*width] would be undefined -> NaN. (Not hit by
+  // the 64-wide test source, which is why the 4-wide smoke source
+  // exposed it.)
+  const x0 = ((Math.floor(x) % source.width) + source.width) % source.width;
+  const x1 = (x0 + 1) % source.width;
   const y0 = Math.floor(y);
   const y1 = Math.min(source.height - 1, y0 + 1);
-  const fx = x - x0;
+  const fx = x - Math.floor(x);
   const fy = y - y0;
   const d = source.data;
   const read = (px: number, py: number, c: number): number =>
