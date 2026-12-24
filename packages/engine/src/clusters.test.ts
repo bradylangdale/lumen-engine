@@ -5,10 +5,15 @@ import {
   type ClusterGrid,
   clusterAabb,
   clusterAssignmentWgsl,
+  clusterBufferSizes,
   clusterCount,
+  clusterDemoLights,
+  clusterDispatch,
   clusterIndex,
   clusterLights,
   depthSliceBoundaries,
+  encodeClusterLights,
+  encodeClusterParams,
   encodeClusterTexture,
   validateClusterGrid,
 } from "./clusters";
@@ -174,5 +179,84 @@ describe("clusterAssignmentWgsl", () => {
     expect(src).toContain("sphereIntersectsAabb");
     expect(src).toContain("Grid: 2x2 cells, 2 exponential depth slices");
     expect(src).toContain("cap 2 lights/cluster");
+  });
+
+  it("has count, prefix-sum and fill entry points writing offsets and indices", () => {
+    const src = clusterAssignmentWgsl(grid);
+    expect(src).toContain("fn countMain");
+    expect(src).toContain("fn prefixMain");
+    expect(src).toContain("fn fillMain");
+    expect(src).toContain("rawCounts[cluster] = raw");
+    // Prefix-sum: capped counts -> offsets, then counts.
+    expect(src).toContain("offsets[c] = running");
+    expect(src).toContain("counts[c] = capped");
+    expect(src).toContain("running += capped");
+    // Fill writes kept indices at the cluster's offset, nearest-first.
+    expect(src).toContain("indices[offsets[cluster] + slot] = keptIdx[slot]");
+    expect(src).toContain("const MAX_LIGHTS: u32 = 2u");
+    expect(src).toContain("keptDist[pos - 1u] > dist");
+  });
+
+  it("dispatch sizes round clusters up to workgroups of 64", () => {
+    expect(clusterDispatch(grid)).toEqual({
+      workgroupSize: 64,
+      count: [1, 1, 1],
+      prefix: [1, 1, 1],
+      fill: [1, 1, 1],
+    });
+    // Default grid: 16*9*6 = 864 clusters -> 14 workgroups.
+    expect(
+      clusterDispatch({ ...grid, clusterX: 16, clusterY: 9, depthSlices: 6 })
+        .count,
+    ).toEqual([14, 1, 1]);
+  });
+
+  it("buffer sizes give indices capacity clusterCount x cap", () => {
+    expect(clusterBufferSizes(grid)).toEqual({
+      indices: 8 * 2,
+      offsets: 8,
+      counts: 8,
+      rawCounts: 8,
+    });
+  });
+
+  it("encodes lights and params in the binding layouts", () => {
+    const lights = encodeClusterLights([
+      { position: [1, 2, -3] as const, radius: 4 },
+      { position: [0, 0, -1] as const, radius: 0.5 },
+    ]);
+    expect(Array.from(lights)).toEqual([1, 2, -3, 4, 0, 0, -1, 0.5]);
+    const params = encodeClusterParams(grid);
+    expect(Array.from(params.slice(0, 4))).toEqual([2, 2, 2, 2]);
+    expect(params[4]).toBeCloseTo(grid.fovY);
+    expect(params[5]).toBeCloseTo(grid.aspect);
+    expect(params[6]).toBe(grid.near);
+    expect(params[7]).toBe(grid.far);
+  });
+
+  it("demo scene populates many clusters, with multi-light clusters", () => {
+    const lights = clusterDemoLights();
+    expect(lights.length).toBeGreaterThan(1);
+    const a = assignLights(
+      lights,
+      {
+        clusterX: 16,
+        clusterY: 9,
+        depthSlices: 6,
+        fovY: (Math.PI / 3) * 0.5,
+        aspect: 16 / 9,
+        near: 0.1,
+        far: 100,
+        maxLightsPerCluster: 23,
+      },
+      mat4Identity(),
+    );
+    const populated = [...a.counts].filter((c) => c > 0).length;
+    expect(populated).toBeGreaterThan(1);
+    expect(Math.max(...a.counts)).toBeGreaterThan(1);
+    expect(new Set(a.indices).size).toBe(lights.length); // every light appears
+    const tex = encodeClusterTexture(a);
+    expect(tex.width).toBe(864);
+    expect(tex.height).toBe(23);
   });
 });

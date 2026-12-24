@@ -6,7 +6,8 @@
  * whose view-space AABB the sphere intersects (sphere-vs-AABB). The
  * result is the offset/count index-buffer layout both backends share:
  *
- *   - WebGPU (Tier 1): a compute pass (`clusterAssignmentWgsl`) writes
+ *   - WebGPU (Tier 1): a compute module (`clusterAssignmentWgsl`)
+ *     with count -> prefix-sum -> fill entry points writes
  *     `indices` + per-cluster `offsets`/`counts` into storage buffers.
  *   - WebGL2 (Tier 0): the CPU assignment is uploaded as a texture
  *     (`encodeClusterTexture`, Forge/Bevy pattern) — one texel per
@@ -295,14 +296,20 @@ export function encodeClusterTexture(assignment: ClusterAssignment): {
 }
 
 /**
- * WebGPU compute assignment shader: one invocation per cluster,
- * sphere-vs-AABB test against the light buffer, writes offset/count
- * and packed indices. The CPU `assignLights` is the reference the
- * compute result is checked against; both emit the same layout.
+ * WebGPU compute assignment module (issue #44 / #61): three entry
+ * points in one bind group, dispatched in order — `countMain`
+ * (one invocation per cluster: raw candidate count into
+ * `rawCounts`), `prefixMain` (single invocation: prefix-sum of the
+ * capped counts into `offsets`, capped counts into `counts`), and
+ * `fillMain` (one invocation per cluster: re-runs the sphere-vs-AABB
+ * test and writes kept light indices nearest-first into
+ * `indices[offsets[cluster] + slot]`, cap `maxLights`).
+ * The CPU `assignLights` is the reference the compute result is
+ * checked against; both emit the same offset/count layout.
  */
 export function clusterAssignmentWgsl(grid: ClusterGrid): string {
   validateClusterGrid(grid);
-  return `// Clustered light assignment (issue #44) — WebGPU compute pass.
+  return `// Clustered light assignment (issue #44/#61) — WebGPU compute pass.
 // Grid: ${grid.clusterX}x${grid.clusterY} cells, ${grid.depthSlices} exponential depth slices,
 // cap ${grid.maxLightsPerCluster} lights/cluster, near ${grid.near} far ${grid.far}.
 struct Light { position: vec3<f32>, radius: f32 };
@@ -315,6 +322,8 @@ struct Params {
 @group(0) @binding(2) var<storage, read_write> indices: array<u32>;
 @group(0) @binding(3) var<storage, read_write> offsets: array<u32>;
 @group(0) @binding(4) var<storage, read_write> counts: array<u32>;
+@group(0) @binding(5) var<storage, read_write> rawCounts: array<u32>;
+const MAX_LIGHTS: u32 = ${grid.maxLightsPerCluster}u;
 
 fn depthBoundaries(i: u32) -> f32 {
   let r = pow(params.far / params.near, 1.0 / f32(params.depthSlices));
@@ -327,13 +336,9 @@ fn sphereIntersectsAabb(c: vec3<f32>, radius: f32, mn: vec3<f32>, mx: vec3<f32>)
   return dot(delta, delta) <= radius * radius;
 }
 
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let cluster = gid.x;
-  let x = cluster % params.clusterX;
-  let y = (cluster / params.clusterX) % params.clusterY;
-  let slice = cluster / (params.clusterX * params.clusterY);
-  if (slice >= params.depthSlices) { return; }
+// Cluster AABB as [min, max], same tiling as clusterAabb() on the CPU
+// (far-face extent, y cell 0 at the top of the screen).
+fn clusterBounds(x: u32, y: u32, slice: u32) -> array<vec3<f32>, 2> {
   let dNear = depthBoundaries(slice);
   let dFar = depthBoundaries(slice + 1u);
   let tanY = tan(params.fovY * 0.5);
@@ -347,17 +352,174 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     -halfW + f32(x + 1u) / f32(params.clusterX) * 2.0 * halfW,
     -halfH + f32(params.clusterY - y) / f32(params.clusterY) * 2.0 * halfH,
     -dNear);
-  // Count pass: one invocation per cluster, so no atomics needed.
-  // The fill pass (after a prefix-sum over counts into offsets)
-  // re-runs the same test and writes kept light indices into
-  // indices[offsets[cluster] + slot], nearest-first like assignLights.
-  var count: u32 = 0u;
+  return array<vec3<f32>, 2>(mn, mx);
+}
+
+fn clusterCoords(cluster: u32) -> vec3<u32> {
+  let x = cluster % params.clusterX;
+  let y = (cluster / params.clusterX) % params.clusterY;
+  let slice = cluster / (params.clusterX * params.clusterY);
+  return vec3<u32>(x, y, slice);
+}
+
+@compute @workgroup_size(64)
+fn countMain(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let cluster = gid.x;
+  let coords = clusterCoords(cluster);
+  if (coords.z >= params.depthSlices) { return; }
+  let bounds = clusterBounds(coords.x, coords.y, coords.z);
+  var raw: u32 = 0u;
   for (var i: u32 = 0u; i < arrayLength(&lights); i++) {
-    if (sphereIntersectsAabb(lights[i].position, lights[i].radius, mn, mx)) {
-      count += 1u;
+    if (sphereIntersectsAabb(lights[i].position, lights[i].radius, bounds[0], bounds[1])) {
+      raw += 1u;
     }
   }
-  counts[cluster] = min(count, params.maxLights);
-  _ = (mn, mx);
+  rawCounts[cluster] = raw;
+}
+
+@compute @workgroup_size(1)
+fn prefixMain(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x != 0u) { return; }
+  // Sequential prefix-sum over capped counts: offsets[c] is the
+  // start of cluster c in the packed indices array.
+  var running: u32 = 0u;
+  for (var c: u32 = 0u; c < arrayLength(&rawCounts); c++) {
+    let capped = min(rawCounts[c], params.maxLights);
+    offsets[c] = running;
+    counts[c] = capped;
+    running += capped;
+  }
+}
+
+@compute @workgroup_size(64)
+fn fillMain(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let cluster = gid.x;
+  let coords = clusterCoords(cluster);
+  if (coords.z >= params.depthSlices) { return; }
+  let bounds = clusterBounds(coords.x, coords.y, coords.z);
+  let centre = (bounds[0] + bounds[1]) * 0.5;
+  // Kept candidates, nearest-first to the cluster centre (same order
+  // as assignLights). Insertion keeps the array sorted; when full,
+  // a candidate replaces the farthest only if it is nearer.
+  var keptIdx: array<u32, MAX_LIGHTS>;
+  var keptDist: array<f32, MAX_LIGHTS>;
+  var kept: u32 = 0u;
+  for (var i: u32 = 0u; i < arrayLength(&lights); i++) {
+    if (!sphereIntersectsAabb(lights[i].position, lights[i].radius, bounds[0], bounds[1])) {
+      continue;
+    }
+    let dist = length(lights[i].position - centre);
+    if (kept < MAX_LIGHTS) {
+      var pos = kept;
+      while (pos > 0u && keptDist[pos - 1u] > dist) {
+        keptDist[pos] = keptDist[pos - 1u];
+        keptIdx[pos] = keptIdx[pos - 1u];
+        pos -= 1u;
+      }
+      keptDist[pos] = dist;
+      keptIdx[pos] = i;
+      kept += 1u;
+    } else if (dist < keptDist[MAX_LIGHTS - 1u]) {
+      var pos = MAX_LIGHTS - 1u;
+      while (pos > 0u && keptDist[pos - 1u] > dist) {
+        keptDist[pos] = keptDist[pos - 1u];
+        keptIdx[pos] = keptIdx[pos - 1u];
+        pos -= 1u;
+      }
+      keptDist[pos] = dist;
+      keptIdx[pos] = i;
+    }
+  }
+  for (var slot: u32 = 0u; slot < kept; slot += 1u) {
+    indices[offsets[cluster] + slot] = keptIdx[slot];
+  }
 }`;
+}
+
+/** Pack lights for binding 1: interleaved position (vec3) + radius. */
+export function encodeClusterLights(
+  lights: readonly PointLight[],
+): Float32Array {
+  const out = new Float32Array(lights.length * 4);
+  for (const [i, light] of lights.entries()) {
+    out[i * 4] = light.position[0];
+    out[i * 4 + 1] = light.position[1];
+    out[i * 4 + 2] = light.position[2];
+    out[i * 4 + 3] = light.radius;
+  }
+  return out;
+}
+
+/** Pack the Params uniform for binding 0 (4 x u32, then 4 x f32). */
+export function encodeClusterParams(grid: ClusterGrid): Float32Array {
+  validateClusterGrid(grid);
+  return Float32Array.from([
+    grid.clusterX,
+    grid.clusterY,
+    grid.depthSlices,
+    grid.maxLightsPerCluster,
+    grid.fovY,
+    grid.aspect,
+    grid.near,
+    grid.far,
+  ]);
+}
+
+/**
+ * Dispatch sizes for the three entry points: count/fill run one
+ * workgroup of 64 per 64 clusters; prefix-sum is a single
+ * invocation (sequential scan, grid sizes here are small).
+ */
+export function clusterDispatch(grid: ClusterGrid): {
+  workgroupSize: number;
+  count: [number, number, number];
+  prefix: [number, number, number];
+  fill: [number, number, number];
+} {
+  validateClusterGrid(grid);
+  const perCluster = Math.ceil(clusterCount(grid) / 64);
+  return {
+    workgroupSize: 64,
+    count: [perCluster, 1, 1],
+    prefix: [1, 1, 1],
+    fill: [perCluster, 1, 1],
+  };
+}
+
+/** Element counts for the storage buffers the passes write. */
+export function clusterBufferSizes(grid: ClusterGrid): {
+  indices: number;
+  offsets: number;
+  counts: number;
+  rawCounts: number;
+} {
+  validateClusterGrid(grid);
+  const n = clusterCount(grid);
+  return {
+    indices: n * grid.maxLightsPerCluster,
+    offsets: n,
+    counts: n,
+    rawCounts: n,
+  };
+}
+
+/**
+ * Demo scene for #44/#61: eight view-space point lights spread
+ * across the frustum at three depths, radii large enough that
+ * many clusters collect several lights — >1 cluster's worth of
+ * lights, on both backends. `ForwardPlusRenderer` takes lights in
+ * view space (camera at origin, forward -Z).
+ */
+export function clusterDemoLights(): PointLight[] {
+  const ring: [number, number, number][] = [
+    [-1.5, 1.0, -5],
+    [1.5, 1.0, -5],
+    [-1.5, -1.0, -5],
+    [1.5, -1.0, -5],
+    [0, 2.0, -8],
+    [0, -2.0, -8],
+    [-2.5, 0, -8],
+    [2.5, 0, -8],
+  ];
+  return ring.map((position) => ({ position, radius: 2.5 }));
 }
