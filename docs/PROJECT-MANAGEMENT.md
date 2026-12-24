@@ -19,15 +19,20 @@ PM tool until team > 1.
 
 1. **Spike first.** Uncertain tech (WebGPU on device X, Pyodide
    load time) gets a `spike` issue with a timebox, not a feature.
-2. **Issue → branch → PR.** Branch `feat/<issue>-<slug>` or
+2. **Author = agent, reviewer = Brady, never the same.** Switch
+   to `bradylangdale-agent` before *pushing* a branch (that's what
+   makes the PR author the agent). Brady approves via
+   `gh pr review --approve`; the author never reviews their own PR —
+   GitHub also rejects it ("Review Can not approve your own pull request").
+3. **Issue → branch → PR.** Branch `feat/<issue>-<slug>` or
    `spike/<slug>`. PR body: what changed, how verified, tier proven.
    CI must pass; milestone auto-closes on merge (`Closes #N`).
-3. **Board:** Backlog → Ready → In Progress → Review → Done.
+4. **Board:** Backlog → Ready → In Progress → Review → Done.
    One card In Progress per person (solo now: one at a time).
-4. **Review:** every PR gets a self-review against the milestone's
+5. **Review:** every PR gets a self-review against the milestone's
    exit criterion before it counts as done. M0 exit = the spike
    page, demonstrable — not a code dump.
-5. **Weekly:** Monday, check open `priority:p0`, re-scope if needed.
+6. **Weekly:** Monday, check open `priority:p0`, re-scope if needed.
    Update SCOPE/ROADMAP in the same commit as the re-scope.
 
 ## Issue template (GitHub)
