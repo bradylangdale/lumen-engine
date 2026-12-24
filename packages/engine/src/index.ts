@@ -8,3 +8,4 @@ export * from "./device";
 export * from "./math";
 export * from "./node";
 export * from "./primitives";
+export * from "./gltf";
