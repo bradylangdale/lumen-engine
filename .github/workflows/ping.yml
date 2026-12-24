@@ -1,0 +1,29 @@
+name: Ping
+# Instant acknowledgment: Brady comments get 👀 within seconds,
+# before the 1-minute agent poll replies in-thread.
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const who = context.payload.comment?.user?.login || context.payload.review?.user?.login;
+            if (who !== 'bradylangdale') return;
+            const id = context.payload.comment?.id || context.payload.review?.id;
+            const kind = context.payload.comment ? 'issue_comment' : 'pull_request_review';
+            const fn = kind === 'issue_comment' ? github.issues.addReactionToIssueComment : github.issues.addReactionToPullRequestReview;
+            await fn({ owner: context.repo.owner, repo: context.repo.repo, comment_id: id, reaction: 'eyes' });
+            console.log('👀 seen:', kind, id);
