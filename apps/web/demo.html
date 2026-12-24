@@ -1,15 +1,21 @@
 <!doctype html>
 <!-- M1-8 smoke demo (#46): one PBR box + one glTF quad, orbit camera,
-     forward+ plan (depth pre-pass on Tier 0), ACES LDR output.
+     forward+ plan (depth pre-pass on Tier 0), ACES LDR output,
+     8 clustered point lights (#44/#61, same ring as clusterDemoLights())
+     and a uniform HDR env term (#42 smokeEnvSource, radiance 1.0).
      Headless CI check lives in packages/engine/src/smoke-demo.test.ts;
-     this page is the visual proof. Machine-readable result:
-     window.__lumenDemo__ + a final DEMO_JSON line in #out. -->
+     this page is the visual proof. Machine-readable result every frame:
+     window.__lumen / __lumenFps / __lumenDrawCalls / __lumenFrame /
+     __lumenTriangles (debug contract, cf. ForwardPlusRenderer), plus
+     window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
+     at frame 30. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
 <style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
 <p>Primitive PBR box + glTF quad (fixture geometry), forward+ with depth
-pre-pass on Tier 0 (WebGL2), ACES tonemap baked into the fragment shader.
+pre-pass on Tier 0 (WebGL2), ACES tonemap baked into the fragment shader,
+8 clustered point lights (#44/#61) and a uniform HDR env term (#42).
 Drag to orbit, wheel to dolly, arrow keys orbit. HUD shows draw calls / fps.</p>
 <canvas id="gl" width="960" height="540"></canvas>
 <button id="tier1">WebGPU (Tier 1) available?</button>
@@ -93,18 +99,38 @@ else {
   const fs = `precision highp float;
     varying vec3 vNormal; varying vec3 vWorld;
     uniform vec3 baseColor; uniform float metalness; uniform float roughness;
-    uniform vec3 lightDir; uniform vec3 lightColor;
+    // #44/#61 clusterDemoLights(): 8 point lights, radius 2.5.
+    const int NUM_LIGHTS = 8;
+    uniform vec3 lightPos[NUM_LIGHTS]; uniform vec3 lightColor[NUM_LIGHTS];
+    uniform float lightRadius;
+    // #42 smokeEnvSource(): uniform HDR env, radiance 1.0.
+    uniform vec3 envRadiance;
     vec3 aces(vec3 c){ vec3 x = max(c, vec3(0.0));
       return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
     vec3 srgb(vec3 c){ return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4))-0.055,
       step(vec3(0.0031308), c)); }
     void main(){
       vec3 n = normalize(vNormal);
-      float ndl = max(dot(n, lightDir), 0.0);
-      vec3 diffuse = baseColor * lightColor * ndl;
-      vec3 h = normalize(lightDir + vec3(0.0, 0.0, -1.0));
-      float spec = pow(max(dot(n, h), 0.0), mix(32.0, 4.0, roughness)) * metalness;
-      vec3 radiance = diffuse + lightColor * spec;
+      vec3 radiance = vec3(0.0);
+      for (int i = 0; i < NUM_LIGHTS; i++) {
+        vec3 toLight = lightPos[i] - vWorld;
+        float dist = length(toLight);
+        if (dist < lightRadius) {
+          vec3 l = toLight / dist;
+          float atten = pow(1.0 - dist / lightRadius, 2.0);
+          float ndl = max(dot(n, l), 0.0);
+          vec3 diffuse = baseColor * lightColor[i] * ndl * atten;
+          vec3 h = normalize(l + vec3(0.0, 0.0, -1.0));
+          float spec = pow(max(dot(n, h), 0.0), mix(32.0, 4.0, roughness)) * metalness;
+          radiance += diffuse + lightColor[i] * spec * atten;
+        }
+      }
+      // Env term (metal vs dielectric, cf. environmentRadiance): F0 mixes
+      // dielectric 0.04 -> albedo for metal; diffuse scaled by (1-metalness).
+      vec3 f0 = mix(vec3(0.04), baseColor, metalness);
+      vec3 envDiffuse = baseColor * envRadiance * (1.0 - metalness);
+      vec3 envSpec = f0 * envRadiance * (1.0 - roughness);
+      radiance += envDiffuse + envSpec;
       gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
   function shader(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -118,8 +144,25 @@ else {
   const loc = n => gl.getUniformLocation(prog, n);
   const uViewProj = loc('viewProj'), uModel = loc('model'),
         uBase = loc('baseColor'), uMetal = loc('metalness'),
-        uRough = loc('roughness'), uLightDir = loc('lightDir'),
-        uLightColor = loc('lightColor');
+        uRough = loc('roughness'), uLightRadius = loc('lightRadius'),
+        uEnv = loc('envRadiance');
+  // #44/#61 clusterDemoLights() ring: 8 point lights, radius 2.5.
+  const CLUSTER_LIGHTS = [
+    [-1.5, 1.0, -5], [1.5, 1.0, -5], [-1.5, -1.0, -5], [1.5, -1.0, -5],
+    [0, 2.0, -8], [0, -2.0, -8], [-2.5, 0, -8], [2.5, 0, -8],
+  ];
+  const uLightPos = [], uLightColor = [];
+  for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
+    uLightPos.push(loc(`lightPos[${i}]`));
+    uLightColor.push(loc(`lightColor[${i}]`));
+  }
+  for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
+    gl.uniform3f(uLightPos[i], ...CLUSTER_LIGHTS[i]);
+    const t = i / (CLUSTER_LIGHTS.length - 1); // warm -> cool gradient
+    gl.uniform3f(uLightColor[i], 1.0, 0.95 - 0.15 * t, 0.85 - 0.25 * t);
+  }
+  gl.uniform1f(uLightRadius, 2.5);
+  gl.uniform3f(uEnv, 1.0, 1.0, 1.0); // #42 uniform env, radiance 1.0
 
   function makeBuffers(positions, indices) {
     const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -145,7 +188,6 @@ else {
     gl.uniformMatrix4fv(uModel, false, model);
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
-    gl.uniform3f(uLightDir, 0.5, 0.8, 0.6); gl.uniform3f(uLightColor, 1.0, 0.95, 0.85);
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
   }
 
@@ -162,9 +204,19 @@ else {
     drawMesh(box, [0,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.4 });
     drawMesh(quad, [1.6,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.3 });
     result.drawCalls = 2; result.fps = Math.round(fps); result.frames = frames;
+    // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
+    // publish every frame; box 12 + quad 2 = 14 triangles.
+    window.__lumen = { fps: Math.round(fps), drawCalls: 2, frame: frames, triangles: 14 };
+    window.__lumenFps = Math.round(fps);
+    window.__lumenDrawCalls = 2;
+    window.__lumenFrame = frames;
+    window.__lumenTriangles = 14;
     if (frames === 30) {
       window.__lumenDemo__ = result;
       log('DEMO_JSON ' + JSON.stringify(result));
+      log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: 2, triangles: 14,
+        budget: { desktopFps: 60, mobileFps: 30, maxDrawCalls: 100 },
+        device: 'pending Brady manual run (desktop Chrome + iPhone)' }));
     }
     requestAnimationFrame(frame);
   }
