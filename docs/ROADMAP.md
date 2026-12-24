@@ -12,11 +12,11 @@
 - Caveat: proof is four separate pages in `spikes/m0/`, not one unified demo; see docs/PLANNING.md.
 
 ## M1 — Core renderer — scoped (#25 → docs/M1-CORE-SCOPE.md), build issues #39–#47, see docs/PLANNING.md
-- [ ] Scene graph, transforms, mesh loading (glTF boxes/primitives) — #39, #40
-- [ ] Forward+ renderer, PBR materials, HDR env/IBL — #41, #42, #43, #44
-- [ ] Orbit + first-person camera, input (mouse/keyboard/touch) — #45
+- [x] Scene graph, transforms, mesh loading (glTF boxes/primitives) — #39/PR #49, #40/PR #54 (2026-12-24)
+- [ ] Forward+ renderer, PBR materials, HDR env/IBL — #41/PR #50 ✓, #43/PR #53 ✓, #42 (Ready), #44 (PR #60 head 38c29f9)
+- [x] Orbit + first-person camera, input (mouse/keyboard/touch) — #45/PR #58 (2026-12-24)
 - [x] CI: typecheck, unit tests, Pages demo — #18, #30, #32
-- [ ] Smoke demo proving the exit criterion — #46 (M1 gate)
+- [ ] Smoke demo proving the exit criterion — #46 (M1 gate; smoke demo merged #59, needs #42 + #44 + device verification)
 
 ## M2 — Lighting & GI
 - [ ] Cascaded shadow maps + PCF
