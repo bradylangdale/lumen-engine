@@ -74,3 +74,4 @@ instead of guessing.
   code or merges, and approves only after a reviewer `Approved:`.
 - One card In Progress per agent, one PR at a time.
 - If CI fails, the worker fixes the same branch — no second PR.
+- Coding standards: [`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md).
