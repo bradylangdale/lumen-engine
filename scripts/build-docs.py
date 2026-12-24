@@ -18,6 +18,7 @@ NAV = [
     ("docs/GITHUB-SETUP.md", "GitHub setup"), ("docs/CI-CD.md", "CI/CD & Pages"),
     ("docs/AGENTS.md", "Two-agent workflow"),
     ("docs/M0-PRIOR-ART.md", "M0 prior art"),
+    ("docs/M1-CORE-SCOPE.md", "M1 core scope"),
 ]
 
 
