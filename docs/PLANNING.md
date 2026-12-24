@@ -6,7 +6,7 @@
 > what is done, what is next, and what is missing without opening
 > GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 > and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
-> 2026-12-24 16:30 CST by lumen-pm (sweep: #49–#59 merged, #60/#61 open).
+> 2026-12-24 17:01 CST by lumen-pm (sweep: #42/#45 closed, PR #60 head 5e006f0 and PR #64 head 511b4c7 PM-approved, both awaiting worker merge).
 
 ## How PM keeps this alive (the rule Brady enforced)
 
@@ -33,7 +33,7 @@
 | Milestone | Exit criterion (SCOPE) | State | Evidence / what's missing |
 |---|---|---|---|
 | M0 Spike | Page reports WebGPU/WebGL2 + Pyodide load, draws a triangle, runs `print` from Python | **Met (per-spike), closed 2026-12-24** | Probe #26, triangle #28, Pyodide #29, perf harness #31, Android check #27 — all merged, reviewer `Approved:`, PM opinion. Caveat: proof is four separate pages in `spikes/m0/`, not one unified demo page; no recorded phone+desktop run in the repo. Unified-page debt folds into the M1-8 smoke demo (#46) instead of blocking M1. |
-| M1 Core | PBR box scene, orbit camera, forward+ renderer, HDR/tonemap | **Build in progress — 5 of 8 build issues merged** | Scope note #25 → docs/M1-CORE-SCOPE.md. Merged 2026-12-24: #39 scene graph (#49), #40 glTF (#54), #41 PBR (#50), #43 forward+ (#53), #45 orbit/input (#58), plus smoke demo #59 (partial #46). Open: #42 HDR env (Ready, depends on #41 ✓), #44 clustered lights (PR #60 head 38c29f9, fill pass landed, awaiting reviewer re-verdict; follow-up #61), #46 M1 gate (smoke demo merged; still needs #42 + #44 + desktop Chrome/iPhone manual verification + perf note). Infra: #18 Docker CI/merge gate, #30 coding standards. |
+| M1 Core | PBR box scene, orbit camera, forward+ renderer, HDR/tonemap | **Build in progress — 6 of 8 build issues closed** | Scope note #25 → docs/M1-CORE-SCOPE.md. Merged/closed 2026-12-24: #39 scene graph (#49), #40 glTF (#54), #41 PBR (#50), #42 HDR env (#63), #43 forward+ (#53), #45 orbit/input (#58; issue closed this sweep), plus smoke demo #59 (partial #46). Open: #44 clustered lights (PR #60 head 5e006f0, PM opinion meets + binary-approved, awaiting worker merge; follow-up #61 same work), #46 M1 gate (PR #64 head 511b4c7 headless #42+#44/#61 integration, PM opinion meets as integration step + binary-approved; still needs browser demo page + desktop Chrome/iPhone manual verification + perf note). Infra: #18 Docker CI/merge gate, #30 coding standards. |
 | M2 Lighting | Tier 0/1 GI: IBL, probes, SSAO, CSM shadows; light-bake tool | Not started — do not pull forward from M1 | Shadows/probes/SSAO/bake are explicitly M2 in the M1 scope note. Plan after M1-8 demo exists. |
 | M3 Physics | Rapier world, rigid bodies, joints, collision events, debug draw | Not started | ADR-005 (Rapier). Plan after M1. |
 | M4 Python | Pyodide bridge: spawn/move/rotate/animate, hot reload, typed API | Not started | ADR-004 (Pyodide worker). M0 #4 proved `print` + load time only. |
@@ -54,12 +54,12 @@ runtime dependency), SCOPE perf budget above.
 | #39 M1-1 scene graph + transforms + RenderDevice + box/plane primitives | Foundation for everything | p0 | — | Done (#49) |
 | #40 M1-2 minimal glTF import | One mesh, one PBR material | p1 | #39 | Done (#54) |
 | #41 M1-3 PBR shader pair + colour management | GGX, sRGB→linear→ACES→sRGB | p0 | #39 | Done (#50) |
-| #42 M1-4 HDR env precompute | PMREM-style mip chain, cached | p1 | #41 | **Ready** |
+| #42 M1-4 HDR env precompute | PMREM-style mip chain, cached | p1 | #41 | Done (#63) |
 | #43 M1-5 forward+ skeleton | Single pass + mobile depth pre-pass | p0 | #39, #41 | Done (#53) |
-| #44 M1-6 clustered light culling | Compute (WebGPU) + CPU texture (WebGL2, ≤23/batch) | p1 | #43 | **In Progress** (PR #60) |
+| #44 M1-6 clustered light culling | Compute (WebGPU) + CPU texture (WebGL2, ≤23/batch) | p1 | #43 | **Review** (PR #60 head 5e006f0, PM-approved) |
 | #45 M1-7 orbit camera + unified input | Pointer Events, damping, touch pinch | p1 | #39 only | Done (#58) |
 | #46 M1-8 smoke demo + CI | The M1 gate: one page proving the exit criterion | p0 | #39–#45 | **In Progress** (smoke demo merged #59; #42/#44 + device check remain) |
-| #61 WebGPU cluster fill pass + >1-cluster demo scene | Follow-up from reviewer verdict on PR #60 (count-only WebGPU path) | p1 | PR #60 | Backlog (closes on PR #60 merge if verified) |
+| #61 WebGPU cluster fill pass + >1-cluster demo scene | Follow-up from reviewer verdict on PR #60 (count-only WebGPU path) | p1 | PR #60 | Review (verified on PR #60 head 5e006f0; closes on PR #60 merge) |
 | #51 / #57 device / emulator testing | Real devices backlogged; nightly Android emulator availability | p2 | #46 sign-off | Backlog |
 
 Sequence (executed): #39 → #41/#45 in parallel, #40 after #39,
