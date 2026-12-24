@@ -79,6 +79,23 @@ Labels, milestones (M0–M6), and a Project board are created by the
 same setup pass, verified with a fresh `gh issue/milestone list`
 read before reporting done.
 
+## Verified 2026-12-24
+
+- Accounts: `bradylangdale` (owner, admin) and `bradylangdale-agent`
+  (agent, `write` collaborator, non-admin). Note: the two PATs were
+  pasted in opposite order to their labels — always confirm with
+  `gh api user --jq .login` after `gh auth login`.
+- `main` protection: `enforce_admins: true`, `check` status required
+  (strict), 1 approving review, dismiss stale, no force-push/delete.
+  `gh api -F` doesn't parse nested JSON objects here — use curl with
+  `gh auth token` for the PUT.
+- First PR flow proven: agent branch `fix/ci-pnpm-lock` → PR #1 →
+  CI pass → Brady approval → squash merge (repo has
+  `required_linear_history: true`, so merge commits are rejected).
+- Project: https://github.com/users/bradylangdale-agent/projects/1
+  (Workflow field: Backlog / Ready / In Progress / Review / Done).
+  M0 issues #2–#5 added.
+
 ## Branch naming
 
 - `feat/<issue>-<slug>` — features
