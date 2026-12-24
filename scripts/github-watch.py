@@ -52,9 +52,11 @@ def main() -> int:
         if obj["user"]["login"] != "bradylangdale" or obj["id"] in seen:
             continue
         seen.add(obj["id"])
+        roles = [r for r in ("lumen-pm", "lumen-reviewer", "lumen-worker") if f"@{r}" in (obj.get("body") or "")]
         new.append({"kind": kind, "number": num, "id": obj["id"],
                     "user": obj["user"]["login"], "created_at": obj["created_at"],
-                    "body": obj["body"], "url": obj.get("html_url", "")})
+                    "body": obj["body"], "url": obj.get("html_url", ""),
+                    "mention_roles": roles})
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(sorted(seen)))
     if not args.init and new:

@@ -1,17 +1,26 @@
 # Three-agent workflow
 
-Three Hermes agents work `bradylangdale/lumen-engine`; Brady is the
-final approver. All act as `bradylangdale-agent` on GitHub — the
+Three Hermes agents work `bradylangdale/lumen-engine`; PM gives
+final approval after the reviewer thumbs up, in Brady's place
+unless unsure. All act as `bradylangdale-agent` on GitHub — the
 split is by prompt (skills), not by login.
 
 ## Roles
 
 | Agent | Job | Cronjob | Skill |
 |---|---|---|---|
-| **Worker** | Pick one open issue → branch → implement → open PR → flag reviewer → merge only after Brady approves | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
+| **Worker** | Pick one open issue → branch → implement → open PR → flag reviewer → merge only after PM final approval (Brady only when PM is unsure) | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
 | **Reviewer** | Watch notifications for ready PRs → read diff, run checks → comment verdict (`Approved:` / blocked); creates issues for missing work | `lumen-reviewer` (`cef1a3a39eb0`), every 5m, monitor-gated | `lumen-reviewer` |
-| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; triage Brady's own issues; create issues from Brady's review comments; answer any `@lumen-pm` mention; opine on PRs (`PM opinion:`); big decisions → ask Brady in this chat | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
-| **Brady** | Final approval only: `gh pr review <n> --approve` (switch to `bradylangdale`) | — | — |
+| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; triage Brady's own issues; create issues from Brady's review comments; answer any `@lumen-pm` mention; opine on PRs (`PM opinion:`); final approver after reviewer `Approved:` — `PM approved:` comment unless unsure, then ask Brady | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
+| **Brady** | Final approval only when PM is unsure: `gh pr review <n> --approve` (switch to `bradylangdale`) | — | — |
+
+## Mention convention
+
+Brady addresses work with a dual mention: `@bradylangdale-agent @<lumen-role>`, e.g. `@bradylangdale-agent @lumen-pm`.
+
+- `@bradylangdale-agent` — GitHub user; creates the notification that wakes the monitor.
+- `@lumen-pm` / `@lumen-reviewer` / `@lumen-worker` — role token, not a GitHub user. On ingestion (github-watch.py / monitor), the role token routes the comment to the right agent; comments routed only to another role are ignored by that agent.
+- `@bradylangdale` alone is Brady's own handle — used by PM only when unsure, to ask for final approval.
 
 ## Pipeline
 
@@ -20,17 +29,19 @@ issue (p0, earliest milestone)
   → PM triages: labels, milestone, Workflow → Ready (workers only take Ready)
   → worker branches feat/<issue>-<slug>
   → worker implements, verifies, opens PR
-  → worker comments "Reviewer: ready for review" (no Brady ping yet)
-  → reviewer reads diff + CI, comments `Approved: <verdict>` or `blocked — …` (written approval on the PR); reviewer creates issues for missing work
+  → worker comments "Reviewer: ready for review" (no PM/Brady ping yet)
+  → reviewer reads diff + CI, comments `Approved: <verdict>` or `blocked — …` (written approval on the PR); reviewer creates issues for missing work; on approval routes `@bradylangdale-agent @lumen-pm`
   → PM comments `PM triage:` on reviewer-created issues, triages
     Brady-authored issues, creates issues from Brady's review
-    comments, answers `@lumen-pm` mentions, and posts `PM opinion:`
-    on open PRs
-  → worker confirms the written `Approved:` comment exists, agrees,
-    then comments "@bradylangdale ready for your final approval"
-    (blocked → worker fixes, re-flags)
-  → Brady approves (reviewDecision: APPROVED)
-  → worker merges: gh pr merge <n> --squash --delete-branch
+    comments, answers `@lumen-pm` mentions, posts `PM opinion:`
+    on open PRs, then — after reviewer `Approved:` — gives final
+    approval with `PM approved:` (comment form; PM and worker share
+    the agent login, so no GitHub --approve) unless unsure, in which
+    case PM asks `@bradylangdale` in chat and waits for Brady APPROVED
+  → worker confirms the written `Approved:` and `PM approved:`
+    comments exist (blocked → worker fixes, re-flags, reviewer
+    nudges if no update; no PM/Brady ping until approval)
+  → worker merges on `PM approved:` + green CI (or Brady APPROVED + green CI when PM was unsure): gh pr merge <n> --squash --delete-branch
   → PM moves card → Done
 ```
 
@@ -54,7 +65,8 @@ instead of guessing.
 ## Guardrails
 
 - Author never reviews; reviewer never approves; worker never
-  merges without `APPROVED` + green CI; PM never edits code,
-  approves, or merges.
+  merges without `PM approved:` (or Brady `APPROVED` when PM was
+  unsure) + green CI; PM never edits code or merges, and approves
+  only after a reviewer `Approved:`.
 - One card In Progress per agent, one PR at a time.
 - If CI fails, the worker fixes the same branch — no second PR.
