@@ -57,6 +57,31 @@ gh api -X POST repos/bradylangdale/lumen-engine/pages \
 
 URL: https://bradylangdale.github.io/lumen-engine/
 
+## Android nightly — `.github/workflows/android-nightly.yml` (#57)
+
+Separate from `ci.yml`: nightly `cron: "0 3 * * *"` + manual
+`workflow_dispatch`, on `ubuntu-latest`. Desktop `check`/`docs`/
+`docker` are unchanged and still gate every PR.
+
+| Setting | Value |
+|---|---|
+| API level | 34 (Android 14) |
+| AVD | `reactivecircus/android-emulator-runner@v2`, `arch: x86_64`, `target: google_apis`, `profile: pixel`, animations disabled |
+| GPU | SwiftShader (`-gpu swiftshader`, `-no-window`) |
+| KVM | Enabled via udev rule `99-kvm.rules` (`KERNEL=="kvm", GROUP="kvm", MODE="0660"`) + `kvm` group membership |
+| Pages | `spikes/m0/index.html` (capability probe) and `apps/web/demo.html` (M1 smoke demo), served from the runner host via `python3 -m http.server` and opened in the emulator's Chrome via the host alias `10.0.2.2:8000` |
+| Proof | Non-empty `screencap` PNG per page (workflow fails on empty/missing capture), plus `dumpsys gfxinfo` and `logcat` dumps, uploaded as the `android-nightly` artifact (14-day retention) |
+
+What it proves: emulator availability, Chrome/WebGL2 (and WebGPU
+where the emulator exposes it) context creation, and that both
+pages execute end-to-end without a real device. What it does
+**not** prove: real mid-range perf — the GPU is host-backed
+SwiftShader, not a phone's integrated GPU, so fps/draw-call
+numbers from the nightly are indicative only. The M1 perf gate
+stays manual: desktop Chrome + iPhone smoke at end of milestone
+(#46), with numbers labelled by device; no nightly real-device
+gate, and no per-PR emulator run.
+
 ## Commit policy ("most recent commit" rule)
 
 - Squash-merge only (linear history on `main`). The squash commit
