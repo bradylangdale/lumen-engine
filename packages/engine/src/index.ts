@@ -1,10 +1,10 @@
-// M1+: engine entry. M0 is the capability spike in /spikes/m0.
-export const ENGINE_VERSION = "0.0.0";
-export type Backend = "webgpu" | "webgl2";
-export interface Capabilities {
-  backend: Backend;
-  compute: boolean;
-  hdr: boolean;
-  msaa: number;
-  maxLights: number;
-}
+// @lumen/engine — M1-1 foundation: scene graph, bounds/frustum culling,
+// box/plane primitives, and the RenderDevice abstraction (issue #39).
+// M0 capability probe lives in spikes/m0 (#2); no three.js runtime (ADR-002).
+export const ENGINE_VERSION = "0.1.0";
+
+export * from "./bounds";
+export * from "./device";
+export * from "./math";
+export * from "./node";
+export * from "./primitives";
