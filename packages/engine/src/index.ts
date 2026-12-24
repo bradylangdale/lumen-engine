@@ -7,6 +7,7 @@ export const ENGINE_VERSION = "0.1.0";
 
 export * from "./bounds";
 export * from "./device";
+export * from "./gltf";
 export * from "./math";
 export * from "./node";
 export * from "./pbr";
