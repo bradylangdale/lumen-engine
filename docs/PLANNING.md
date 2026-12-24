@@ -82,15 +82,9 @@ docs-only milestones don't exist).
    weakest target (mid-range Android, WebGL2-only, integrated
    GPU, older WebViews) for the ≥30 fps @720p gate — an iPhone
    alone proves Safari/WebGL2 + touch, not the tier-0 Android
-   case. Plan (no device farm): iPhone in hand as primary smoke
-   target; emulator for availability only (host/SwiftShader fps
-   is not a perf gate); one real mid-range Android before M1-8
-   sign-off — borrow in Houston first, used Pixel 6a / Galaxy
-   A-series (~$120–200) if no borrow by M1-8 minus 2 weeks.
-   Runs are manual: Pages demo + `window.__lumen*__` counters,
-   60 s orbit, screenshot + thermal note, PM records numbers in
-   the issue + here. CI stays headless desktop. #47 stays open
-   until #51 is answered.
+   case. PM leaning: iPhone now + Android VM for availability,
+   real device before M1-8 sign-off. #47 stays open until #51
+   is answered.
 
 ## Nice-to-haves (separate, not folded into M1)
 
