@@ -8,7 +8,8 @@ rendering with tiered global illumination, rigid-body physics, and a real
 Status: **scoping (M0 spike next)** — no engine code yet. Decisions in
 [`docs/DECISIONS.md`](docs/DECISIONS.md), plan in
 [`docs/ROADMAP.md`](docs/ROADMAP.md), full scope in
-[`docs/SCOPE.md`](docs/SCOPE.md).
+[`docs/SCOPE.md`](docs/SCOPE.md), coding standards in
+[`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md).
 
 ## Quick start (target, once M0 lands)
 
