@@ -70,16 +70,21 @@ docs-only milestones don't exist).
 
 ## Open questions for Brady
 
-1. **HDRI source** (#47): polyhaven / hdri-skies free 1k–2k set
-   (licence, file size, first-load precompute) vs procedural
-   studio env generated in code. Default carried in #42: free
-   1k–2k set, first-load precompute.
-2. **Reference perf device** (#47): which mid-range Android model
-   is the ≥30 fps @720p gate? Cluster budget and env resolution
-   depend on it; SCOPE still says test devices TBD.
-3. **Demo asset** (#47): primitive box scene only, or a second
-   textured glTF model to prove the importer beyond primitives.
-   Default carried in #40: primitive box only.
+1. **HDRI source** (#47) — **decided: A (2026-12-24)**. Free 1k–2k
+   set (polyhaven / hdri-skies), first-load precompute.
+2. **Demo asset** (#47) — **decided: A (2026-12-24)**. Primitive
+   box scene only for M1.
+3. **B option, backlogged** (#47): procedural studio env +
+   second textured glTF model — revisit after M1-8, folded into
+   the nice-to-haves below.
+4. **Reference perf device** (#51, split out from #47): iPhone
+   smoke vs Android VM vs real mid-range Android. Goal: prove the
+   weakest target (mid-range Android, WebGL2-only, integrated
+   GPU, older WebViews) for the ≥30 fps @720p gate — an iPhone
+   alone proves Safari/WebGL2 + touch, not the tier-0 Android
+   case. PM leaning: iPhone now + Android VM for availability,
+   real device before M1-8 sign-off. #47 stays open until #51
+   is answered.
 
 ## Nice-to-haves (separate, not folded into M1)
 
