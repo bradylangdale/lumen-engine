@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- M0 spike #5: frame-time harness. No engine. requestAnimationFrame
+     timestamps only (plus a 2D canvas clear per frame as a light workload
+     stand-in). Reports fps, p50/p95/max frame time and JS heap.
+     Machine-readable result: window.__lumenPerf__ + a final PERF_JSON
+     line in #out. Run on desktop Chrome and one Android device (#5). -->
+<html lang="en"><head><meta charset="utf-8"><title>Lumen M0 — Frame-time harness (#5)</title>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:640px;height:360px;background:#000}</style></head>
+<body>
+<h1>Lumen M0 — frame-time harness (#5)</h1>
+<p>Collects rAF frame timestamps for a fixed frame count (120, or an 8 s
+timeout), then reports fps, p50/p95/max frame time and JS heap. No engine
+code — raw <code>requestAnimationFrame</code> only.</p>
+<canvas id="c" width="640" height="360"></canvas>
+<pre id="out">running…</pre>
+<script type="module">
+const out = document.querySelector('#out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
+                 platform: navigator.platform || '', isAndroid: /Android/i.test(navigator.userAgent),
+                 targetFrames: 120, timeoutMs: 8000 };
+
+const heap = () => performance.memory
+  ? { usedJSHeapSize: performance.memory.usedJSHeapSize,
+      totalJSHeapSize: performance.memory.totalJSHeapSize,
+      jsHeapSizeLimit: performance.memory.jsHeapSizeLimit }
+  : null;
+result.heapStart = heap();
+log('heap start:', JSON.stringify(result.heapStart));
+
+const ctx = document.querySelector('#c').getContext('2d');
+const stamps = [];
+const t0 = performance.now();
+await new Promise(resolve => {
+  function frame(t) {
+    stamps.push(t);
+    // Light workload stand-in: clear + one fill per frame.
+    if (ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 640, 360);
+               ctx.fillStyle = '#c00'; ctx.fillRect(320, 180, 4, 4); }
+    if (stamps.length >= result.targetFrames ||
+        performance.now() - t0 >= result.timeoutMs) resolve();
+    else requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+});
+
+const deltas = stamps.slice(1).map((t, i) => t - stamps[i]);
+const sorted = [...deltas].sort((a, b) => a - b);
+const pct = p => sorted.length ? sorted[Math.min(sorted.length - 1,
+  Math.floor(p * sorted.length))] : null;
+const durationMs = stamps.length > 1 ? stamps.at(-1) - stamps[0] : 0;
+result.frames = stamps.length;
+result.durationMs = Math.round(durationMs);
+result.ok = stamps.length >= 10;
+result.fps = durationMs > 0 ? +(stamps.length / (durationMs / 1000)).toFixed(2) : null;
+result.frameTimeMs = {
+  count: deltas.length,
+  mean: deltas.length ? +(deltas.reduce((a, b) => a + b, 0) / deltas.length).toFixed(3) : null,
+  p50: pct(0.5) !== null ? +pct(0.5).toFixed(3) : null,
+  p95: pct(0.95) !== null ? +pct(0.95).toFixed(3) : null,
+  max: sorted.length ? +sorted.at(-1).toFixed(3) : null,
+};
+result.heapEnd = heap();
+result.heapDeltaBytes = (result.heapStart && result.heapEnd)
+  ? result.heapEnd.usedJSHeapSize - result.heapStart.usedJSHeapSize : null;
+
+log(`frames: ${result.frames} in ${result.durationMs} ms — fps: ${result.fps}`);
+log(`frame time ms: mean ${result.frameTimeMs.mean}, p50 ${result.frameTimeMs.p50}, p95 ${result.frameTimeMs.p95}, max ${result.frameTimeMs.max}`);
+log('heap end:', JSON.stringify(result.heapEnd), '| delta bytes:', result.heapDeltaBytes);
+window.__lumenPerf__ = result;
+log('PERF_JSON: ' + JSON.stringify(result));
+log('done');
+</script>
+</body></html>
