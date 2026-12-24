@@ -24,3 +24,16 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python3 scripts/build-docs.py --check
+
+  # Dockerized gate (#18): same checks as `check`/`docs` inside the pinned
+  # Dockerfile.ci image, so CI does not depend on runner image drift.
+  # Context name `docker` is required by branch protection on main.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t lumen-ci -f Dockerfile.ci .
+      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm install --frozen-lockfile
+      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm typecheck
+      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm test
+      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci python3 scripts/build-docs.py --check
