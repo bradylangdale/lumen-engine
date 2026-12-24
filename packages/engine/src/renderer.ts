@@ -23,17 +23,17 @@ import {
   frustumIntersectsAABB,
   transformAABB,
 } from "./bounds";
+import {
+  assignLights,
+  type ClusterAssignment,
+  type ClusterGrid,
+  DEFAULT_CLUSTER_GRID,
+  type PointLight,
+} from "./clusters";
 import type { Backend, BufferHandle, RenderDevice } from "./device";
 import type { Mat4, Vec3 } from "./math";
 import type { Node } from "./node";
 import { type PBRParams, resolveColorTarget } from "./pbr";
-import {
-  DEFAULT_CLUSTER_GRID,
-  type ClusterAssignment,
-  type ClusterGrid,
-  type PointLight,
-  assignLights,
-} from "./clusters";
 import type { GeometryData } from "./primitives";
 import { glslPbrFor, wgslPbrFor } from "./shaders";
 
@@ -229,10 +229,7 @@ export class ForwardPlusRenderer {
 
     const clusters =
       this.lights.length > 0
-        ? assignLights(
-            this.lights,
-            this.clusterGrid ?? DEFAULT_CLUSTER_GRID,
-          )
+        ? assignLights(this.lights, this.clusterGrid ?? DEFAULT_CLUSTER_GRID)
         : undefined;
 
     return {
