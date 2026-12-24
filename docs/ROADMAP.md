@@ -4,17 +4,19 @@
 > the live tracker; this doc is the narrative version. Milestone
 > numbers on GitHub mirror the M0–M6 below.
 
-## M0 — Spike (exit: capability page works everywhere)
-- [ ] WebGPU / WebGL2 detection + feature probe (compute, HDR, MSAA)
-- [ ] Triangle via raw WebGPU + raw WebGL2, same scene
-- [ ] Pyodide hello: `print`, spawn a Python-side object
-- [ ] Perf harness: fps, frame time, memory readout
+## M0 — Spike (exit: capability page works everywhere) — met per-spike, closed 2026-12-24
+- [x] WebGPU / WebGL2 detection + feature probe (compute, HDR, MSAA) — #2/PR #26
+- [x] Triangle via raw WebGPU + raw WebGL2, same scene — #3/PR #28
+- [x] Pyodide hello: `print`, spawn a Python-side object — #4/PR #29
+- [x] Perf harness: fps, frame time, memory readout — #5/PR #31
+- Caveat: proof is four separate pages in `spikes/m0/`, not one unified demo; see docs/PLANNING.md.
 
-## M1 — Core renderer
-- [ ] Scene graph, transforms, mesh loading (glTF boxes/primitives)
-- [ ] Forward+ renderer, PBR materials, HDR env/IBL
-- [ ] Orbit + first-person camera, input (mouse/keyboard/touch)
-- [ ] CI: typecheck, unit tests, Pages demo
+## M1 — Core renderer — scoped (#25 → docs/M1-CORE-SCOPE.md), build issues #39–#47, see docs/PLANNING.md
+- [ ] Scene graph, transforms, mesh loading (glTF boxes/primitives) — #39, #40
+- [ ] Forward+ renderer, PBR materials, HDR env/IBL — #41, #42, #43, #44
+- [ ] Orbit + first-person camera, input (mouse/keyboard/touch) — #45
+- [x] CI: typecheck, unit tests, Pages demo — #18, #30, #32
+- [ ] Smoke demo proving the exit criterion — #46 (M1 gate)
 
 ## M2 — Lighting & GI
 - [ ] Cascaded shadow maps + PCF
