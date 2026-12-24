@@ -8,8 +8,8 @@ split is by prompt (skills), not by login.
 
 | Agent | Job | Cronjob | Skill |
 |---|---|---|---|
-| **Worker** | Pick one open issue → branch → implement → open PR → `@bradylangdale ready for review` → merge only after Brady approves | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
-| **Reviewer** | Watch notifications for ready PRs → read diff, run checks → comment findings → `@bradylangdale ready for your final approval` (or `blocked: …`) | `lumen-reviewer` (`cef1a3a39eb0`), every 5m, monitor-gated | `lumen-reviewer` |
+| **Worker** | Pick one open issue → branch → implement → open PR → flag reviewer → merge only after Brady approves | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
+| **Reviewer** | Watch notifications for ready PRs → read diff, run checks → comment verdict (clean / blocked) | `lumen-reviewer` (`cef1a3a39eb0`), every 5m, monitor-gated | `lumen-reviewer` |
 | **Brady** | Final approval only: `gh pr review <n> --approve` (switch to `bradylangdale`) | — | — |
 
 ## Pipeline
@@ -18,9 +18,10 @@ split is by prompt (skills), not by login.
 issue (p0, earliest milestone)
   → worker branches feat/<issue>-<slug>
   → worker implements, verifies, opens PR
-  → worker comments "@bradylangdale ready for review"
-  → reviewer reads diff + CI, comments verdict
-  → reviewer comments "@bradylangdale ready for your final approval"
+  → worker comments "Reviewer: ready for review" (no Brady ping yet)
+  → reviewer reads diff + CI, comments "Reviewer verdict: clean" or "blocked — …"
+  → worker agrees with a clean verdict, then comments
+    "@bradylangdale ready for your final approval" (blocked → worker fixes, re-flags)
   → Brady approves (reviewDecision: APPROVED)
   → worker merges: gh pr merge <n> --squash --delete-branch
 ```
