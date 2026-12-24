@@ -1,0 +1,33 @@
+name: Ping
+# Instant acknowledgment: Brady comments get 👀 within seconds,
+# before the 1-minute agent poll replies in-thread.
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const who = context.payload.comment?.user?.login || context.payload.review?.user?.login;
+            if (who !== 'bradylangdale') return;
+            // REST has no reaction endpoint for a top-level PR review body
+            // (only issue comments and inline review comments), so use
+            // GraphQL addReaction on the subject's node_id for all three.
+            const nodeId = context.payload.comment?.node_id || context.payload.review?.node_id;
+            const kind = context.payload.comment ? 'comment' : 'review';
+            await github.graphql(`mutation($id: ID!) {
+              addReaction(input: {subjectId: $id, content: EYES}) { reaction { id } }
+            }`, { id: nodeId });
+            console.log('👀 seen:', kind, nodeId);
