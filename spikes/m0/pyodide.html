@@ -1,0 +1,90 @@
+<!doctype html>
+<!-- M0 spike #4: Pyodide hello. No engine. Pyodide (real CPython, ADR-004)
+     loads from CDN inside a dedicated Web Worker and runs print / 1+1.
+     Machine-readable result: window.__lumenPyodide__ + a final
+     PYODIDE_JSON line in #out. Load time is measured worker-side (import
+     to ready) and end-to-end (worker spawn to result); bundle size is
+     measured by fetching pyodide.mjs + pyodide.asm.wasm as arrayBuffers
+     (jsDelivr sends no Content-Length, so a HEAD cannot size them). -->
+<html lang="en"><head><meta charset="utf-8"><title>Lumen M0 — Pyodide hello (#4)</title>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}</style></head>
+<body>
+<h1>Lumen M0 — Pyodide hello spike (#4)</h1>
+<p>Loads Pyodide v0.27.4 from CDN in a Web Worker; runs <code>print</code>
+and <code>1+1</code>. If this page is blank, nothing else matters.</p>
+<pre id="out">running…</pre>
+<script type="module">
+const out = document.querySelector('#out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+
+const PYODIDE_VERSION = 'v0.27.4';
+const CDN = `https://cdn.jsdelivr.net/pyodide/${PYODIDE_VERSION}/full`;
+
+// Worker code as a Blob: import pyodide.mjs, loadPyodide, then run the
+// hello checks. stdout is captured in a StringIO so print output is
+// returned as data instead of leaking to the worker console.
+const workerSrc = `
+const t0 = performance.now();
+import('${CDN}/pyodide.mjs').then(async ({ loadPyodide }) => {
+  const py = await loadPyodide();
+  const onePlusOne = py.runPython('1+1');
+  const printed = py.runPython(
+    'import io, sys\\n' +
+    '_buf = io.StringIO()\\n' +
+    '_old = sys.stdout\\n' +
+    'sys.stdout = _buf\\n' +
+    "print('hello from pyodide')\\n" +
+    'sys.stdout = _old\\n' +
+    '_buf.getvalue()');
+  postMessage({ ok: true, loadMs: Math.round(performance.now() - t0),
+    '1+1': onePlusOne, print: printed, version: py.versionString || 'unknown' });
+}).catch(e => postMessage({ ok: false,
+  loadMs: Math.round(performance.now() - t0), error: String(e && e.message || e) }));
+`;
+const worker = new Worker(URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' })));
+
+const tSpawn = performance.now();
+const result = await new Promise(resolve => {
+  worker.onmessage = e => resolve(e.data);
+  worker.onerror = e => resolve({ ok: false, error: e.message || 'worker error' });
+});
+
+async function measureBundle() {
+  const sizes = {};
+  let total = 0;
+  for (const file of ['pyodide.mjs', 'pyodide.asm.wasm']) {
+    try {
+      const buf = await (await fetch(CDN + '/' + file)).arrayBuffer();
+      sizes[file] = buf.byteLength;
+      total += buf.byteLength;
+    } catch (e) { sizes[file] = null; sizes[file + '_error'] = e.message; }
+  }
+  return { files: sizes, totalBytes: total, totalMiB: +(total / 1048576).toFixed(2) };
+}
+const bundle = await measureBundle();
+
+const report = {
+  when: new Date().toISOString(),
+  userAgent: navigator.userAgent,
+  pyodide: PYODIDE_VERSION,
+  worker: true,
+  ok: result.ok === true,
+  loadMs: result.loadMs ?? null,          // worker-side: import -> ready
+  endToEndMs: Math.round(performance.now() - tSpawn),
+  '1+1': result['1+1'] ?? null,
+  print: result.print ?? null,
+  version: result.version ?? null,
+  error: result.error ?? null,
+  bundle,
+};
+log('pyodide:', report.ok
+  ? `ok in ${report.loadMs} ms (worker) / ${report.endToEndMs} ms end-to-end, 1+1=${report['1+1']}, print=${JSON.stringify(report.print)}`
+  : 'failed: ' + report.error);
+log('bundle:', report.bundle.totalMiB + ' MiB (' +
+  Object.entries(report.bundle.files).map(([k, v]) => k + '=' + v).join(', ') + ')');
+window.__lumenPyodide__ = report;
+log('PYODIDE_JSON: ' + JSON.stringify(report));
+log('done');
+worker.terminate();
+</script>
+</body></html>
