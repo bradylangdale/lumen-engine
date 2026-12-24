@@ -33,7 +33,19 @@ def main() -> int:
     lines = []
     for issue in api(f"repos/{REPO}/issues?state=open", "--paginate"):
         num = issue["number"]
-        for c in api(f"repos/{REPO}/issues/{num}/comments", "--paginate"):
+        # Work-state lines: change when an issue/PR opens, closes, is
+        # labelled/milestoned, or gets a comment — so finishing a PR
+        # (merge) or opening a new issue wakes the next agent even
+        # with no Brady comment.
+        labels = ",".join(sorted(l["name"] for l in issue.get("labels", [])))
+        milestone = issue.get("milestone", {}).get("title", "-") if issue.get("milestone") else "-"
+        comments = api(f"repos/{REPO}/issues/{num}/comments", "--paginate")
+        triaged = any("PM triage:" in (c.get("body") or "") for c in comments)
+        lines.append(f"issue:{num}:labels={labels}:milestone={milestone}:comments={len(comments)}:triaged={int(triaged)}")
+        if issue.get("pull_request"):
+            pr = api(f"repos/{REPO}/pulls/{num}")
+            lines.append(f"pr:{num}:head={pr['head']['sha'][:7]}:decision={pr.get('reviewDecision') or '-'}:comments={len(comments)}")
+        for c in comments:
             if c["user"]["login"] == "bradylangdale":
                 lines.append(f"{num}:issue-comment:{c['id']}{role_suffix(c.get('body'))}")
         if issue.get("pull_request"):
