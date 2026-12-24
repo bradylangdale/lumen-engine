@@ -107,14 +107,14 @@ TEMPLATE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} — Lumen Engine</title>
 <style>
-body{{font:16px/1.6 system-ui,sans-serif;max-width:880px;margin:0 auto;padding:1rem 1.5rem}}
+body{{font:16px/1.6 system-ui,sans-serif;max-width:880px;margin:0 auto;padding:1rem 1.5rem;background:#0d1117;color:#e6edf3}}
 nav{{display:flex;flex-wrap:wrap;gap:.5rem 1rem;border-bottom:1px solid #444;padding-bottom:.6rem}}
 nav a{{color:inherit}}pre{{background:#161b22;color:#e6edf3;padding:1rem;overflow:auto;border-radius:6px}}
 code{{background:#222;padding:.1em .3em;border-radius:3px}}pre code{{background:none;padding:0}}
 table{{border-collapse:collapse}}th,td{{border:1px solid #666;padding:.4rem .7rem;text-align:left}}
 footer{{margin-top:2rem;border-top:1px solid #444;padding-top:.8rem;color:#888;font-size:.9rem}}
 blockquote{{border-left:3px solid #888;margin-left:0;padding-left:1rem;color:#aaa}}
-@media(prefers-color-scheme:light){{body{{color:#111}}pre{{background:#f4f4f4;color:#111}}code{{background:#eee}}}}
+@media(prefers-color-scheme:light){{body{{background:#fff;color:#111}}nav{{border-bottom-color:#ccc}}pre{{background:#f4f4f4;color:#111}}code{{background:#eee}}th,td{{border-color:#ccc}}footer{{border-top-color:#ccc;color:#666}}blockquote{{border-left-color:#999;color:#555}}}}
 </style></head><body>
 <nav>{nav}</nav><main>{body}</main>
 <footer>{stamp}</footer></body></html>"""
