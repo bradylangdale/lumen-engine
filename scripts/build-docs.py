@@ -17,6 +17,7 @@ NAV = [
     ("docs/ROADMAP.md", "Roadmap"), ("docs/PROJECT-MANAGEMENT.md", "Project management"),
     ("docs/GITHUB-SETUP.md", "GitHub setup"), ("docs/CI-CD.md", "CI/CD & Pages"),
     ("docs/AGENTS.md", "Two-agent workflow"),
+    ("docs/M0-PRIOR-ART.md", "M0 prior art"),
 ]
 
 
