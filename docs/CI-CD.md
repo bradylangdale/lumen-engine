@@ -24,10 +24,10 @@ Status: scoped 2026-12-24, implemented in `.github/workflows/`.
 
 | Item | State |
 |---|---|
-| Last commit on `main` | `7ddbaf7` — docs: record verified two-account setup (#6) |
-| CI runs | Last 4 green; first run failed on a duplicate pnpm version (fixed in #1) |
-| Pages | Not enabled (404 from `GET /repos/.../pages`) |
-| Deploy job | None yet |
+| Last commit on `main` | `f93955a` — feat(ci/cd): docs build + GitHub Pages deploy (#7) |
+| CI runs | All green (CI `check` + `docs` jobs, run 51510927335 on PR #7) |
+| Pages | Enabled (`build_type: workflow`); live at https://bradylangdale.github.io/lumen-engine/ |
+| Deploy job | Live — run 51510991942, `site.json` stamped with the full `main` SHA |
 
 ## CI — `.github/workflows/ci.yml`
 
