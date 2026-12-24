@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- M0 spike: capability detection only. No engine. See docs/ROADMAP.md -->
+<html><head><meta charset="utf-8"><title>Lumen M0 — Capabilities</title>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px}canvas{width:640px;height:360px;background:#000}</style></head>
+<body>
+<h1>Lumen M0 — capability spike</h1>
+<p>Detects WebGPU / WebGL2, loads Pyodide, draws a triangle with
+whichever backend is available. If this page is blank, nothing else matters.</p>
+<canvas id="c" width="640" height="360"></canvas>
+<pre id="out">running…</pre>
+<script type="module">
+const out = document.querySelector('#out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+log('navigator.gpu:', 'gpu' in navigator ? 'yes' : 'no');
+let gl = document.querySelector('#c').getContext('webgl2');
+log('webgl2:', gl ? gl.getParameter(gl.VERSION) : 'no');
+const t0 = performance.now();
+try {
+  const { loadPyodide } = await import('https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.mjs');
+  const py = await loadPyodide();
+  log('pyodide loaded in', Math.round(performance.now() - t0), 'ms');
+  log('python:', py.runPython('1+1'));
+} catch (e) { log('pyodide failed:', e.message); }
+if ('gpu' in navigator) {
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    log('webgpu adapter:', adapter ? adapter.description || adapter.features.size + ' features' : 'none');
+    log('webgpu: OK (triangle render is M0 task 2)');
+  } catch (e) { log('webgpu adapter error:', e.message); }
+}
+log('done');
+</script>
+</body></html>
