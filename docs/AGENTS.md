@@ -38,6 +38,8 @@ issue (p0, earliest milestone)
     approval with `PM approved:` (comment form; PM and worker share
     the agent login, so no GitHub --approve) unless unsure, in which
     case PM asks `@bradylangdale` in chat and waits for Brady APPROVED
+    (binary: PM either actually approves the PR with `PM approved:`
+    or requests Brady — no third state)
   → worker confirms the written `Approved:` and `PM approved:`
     comments exist (blocked → worker fixes, re-flags, reviewer
     nudges if no update; no PM/Brady ping until approval)
