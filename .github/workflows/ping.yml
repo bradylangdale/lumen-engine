@@ -19,16 +19,11 @@ jobs:
     steps:
       - uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.LUMEN_AGENT_TOKEN }}
           script: |
             const who = context.payload.comment?.user?.login || context.payload.review?.user?.login;
             if (who !== 'bradylangdale') return;
-            // REST has no reaction endpoint for a top-level PR review body
-            // (only issue comments and inline review comments), so use
-            // GraphQL addReaction on the subject's node_id for all three.
-            const nodeId = context.payload.comment?.node_id || context.payload.review?.node_id;
-            const kind = context.payload.comment ? 'comment' : 'review';
-            await github.graphql(`mutation($id: ID!) {
-              addReaction(input: {subjectId: $id, content: EYES}) { reaction { id } }
-            }`, { id: nodeId });
-            console.log('👀 seen:', kind, nodeId);
+            const id = context.payload.comment?.id || context.payload.review?.id;
+            const kind = context.payload.comment ? 'issue_comment' : 'pull_request_review';
+            const fn = kind === 'issue_comment' ? github.issues.addReactionToIssueComment : github.issues.addReactionToPullRequestReview;
+            await fn({ owner: context.repo.owner, repo: context.repo.repo, comment_id: id, reaction: 'eyes' });
+            console.log('👀 seen:', kind, id);
