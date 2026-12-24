@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/github-script@v7
         with:
+          # Post the 👀 as bradylangdale-agent, not github-actions[bot].
+          github-token: ${{ secrets.LUMEN_AGENT_TOKEN }}
           script: |
             const who = context.payload.comment?.user?.login || context.payload.review?.user?.login;
             if (who !== 'bradylangdale') return;
