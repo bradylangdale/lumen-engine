@@ -1,0 +1,73 @@
+# CI/CD & GitHub Pages
+
+Companion to [SCOPE.md](SCOPE.md) / [ROADMAP.md](ROADMAP.md).
+Status: scoped 2026-12-24, implemented in `.github/workflows/`.
+
+## Principles
+
+1. **PRs check, `main` deploys.** Nothing reaches `main` without CI
+   green + 1 approval (branch protection already enforces this).
+   Deploy is a separate job on `push: main` only — a PR never
+   publishes.
+2. **Docs are generated, not hand-built.** Source is `docs/*.md` +
+   `README.md`; `scripts/build-docs.py` (stdlib Python, no npm
+   dependency) renders `_site/`. No committed HTML to drift.
+3. **The site proves itself current.** Every build stamps
+   `site.json` + the home-page footer with the commit SHA, ref,
+   timestamp, and run id — the "most recent commit" is visible on
+   the page itself, not just in git.
+4. **One Pages site, subpaths later.** Docs live at `/`. The M1
+   web demo will be `/demo/` (separate workflow, same artifact
+   flow). No second hosting service until a real reason appears.
+
+## Current state (2026-12-24)
+
+| Item | State |
+|---|---|
+| Last commit on `main` | `7ddbaf7` — docs: record verified two-account setup (#6) |
+| CI runs | Last 4 green; first run failed on a duplicate pnpm version (fixed in #1) |
+| Pages | Not enabled (404 from `GET /repos/.../pages`) |
+| Deploy job | None yet |
+
+## CI — `.github/workflows/ci.yml`
+
+| Job | Trigger | What |
+|---|---|---|
+| `check` | PR + push to `main` | Node 22, pnpm (version from `packageManager`), `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` |
+| `docs` | PR + push to `main` | `python3 scripts/build-docs.py --check` (renders to a temp dir, fails on bad markdown) |
+
+CI job name `check` is the branch-protection context — keep it
+stable; renames require a protection update.
+
+## CD — `.github/workflows/deploy.yml`
+
+| Job | Trigger | What |
+|---|---|---|
+| `build` | `push: main` | Python 3.12, `scripts/build-docs.py`, `actions/upload-pages-artifact` |
+| `deploy` | `needs: build` | `actions/deploy-pages` (environment: `github-pages`) |
+
+Permissions: `pages: write`, `id-token: write`. Enable once with:
+
+```bash
+gh api -X POST repos/bradylangdale/lumen-engine/pages \
+  -f build_type=workflow
+```
+
+URL: https://bradylangdale.github.io/lumen-engine/
+
+## Commit policy ("most recent commit" rule)
+
+- Squash-merge only (linear history on `main`). The squash commit
+  title is the PR title — so the home-page stamp and the git log
+  tell the same story.
+- Every docs change lands via PR, so a stale Pages build can never
+  be hand-edited into existence.
+- Releases are a later concern: until M6, "latest" = `main` HEAD.
+  At M6, tags (`v1.0.0`) + a release-notes page join the site.
+
+## Future (not v1 docs)
+
+- `/demo/` app deploy at M1 (Vite build → same Pages artifact flow).
+- Preview deploys per PR (artifact only, no publish) — only if
+  reviewers ask for it.
+- Link-check + prettier lint job, once there's something to lint.
