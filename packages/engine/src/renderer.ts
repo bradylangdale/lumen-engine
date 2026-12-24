@@ -1,10 +1,12 @@
 /**
  * Forward+ renderer skeleton (issue #43, M1-5).
  *
- * One pass, no light culling yet: every visible renderable is drawn in
- * a single main pass through the M1-3 PBR shader pair. On Tier 0 /
- * mobile (WebGL2, or a backend without compute) a single depth
- * pre-pass runs first so the main pass can early-reject against depth.
+ * One pass: every visible renderable is drawn in a single main pass
+ * through the M1-3 PBR shader pair, with clustered light culling (#44)
+ * — count -> prefix-sum -> fill compute dispatch on WebGPU, CPU
+ * texture upload on WebGL2. On Tier 0 / mobile (WebGL2, or a backend
+ * without compute) a single depth pre-pass runs first so the main
+ * pass can early-reject against depth.
  *
  * The renderer is headless-verifiable like the rest of the engine:
  * `add()` uploads geometry through the RenderDevice once and caches
@@ -23,6 +25,20 @@ import {
   frustumIntersectsAABB,
   transformAABB,
 } from "./bounds";
+import {
+  assignLights,
+  type ClusterAssignment,
+  type ClusterGrid,
+  clusterAssignmentWgsl,
+  clusterBufferSizes,
+  clusterCount,
+  clusterDispatch,
+  DEFAULT_CLUSTER_GRID,
+  encodeClusterLights,
+  encodeClusterParams,
+  encodeClusterTexture,
+  type PointLight,
+} from "./clusters";
 import type { Backend, BufferHandle, RenderDevice } from "./device";
 import type { Mat4, Vec3 } from "./math";
 import type { Node } from "./node";
@@ -59,6 +75,40 @@ export interface PassPlan {
   triangleCount: number;
 }
 
+export interface ClusterComputePlan {
+  /** Entry points to dispatch, in order, from `clusterAssignmentWgsl`. */
+  entryPoints: { count: "countMain"; prefix: "prefixMain"; fill: "fillMain" };
+  /** Dispatch sizes per entry point (workgroups x,y,z). */
+  dispatch: {
+    count: [number, number, number];
+    prefix: [number, number, number];
+    fill: [number, number, number];
+  };
+  /** The WGSL module for all three passes. */
+  shader: string;
+  /** Uploaded buffers: lights + params in, indices/offsets/counts out. */
+  buffers: {
+    lights: BufferHandle;
+    params: BufferHandle;
+    indices: BufferHandle;
+    offsets: BufferHandle;
+    counts: BufferHandle;
+    rawCounts: BufferHandle;
+  };
+  /** Buffer capacities in elements (indices capacity is clusterCount x cap). */
+  capacity: { indices: number; clusters: number };
+}
+
+export interface ClusterTexturePlan {
+  /** Width = clusterCount, height = maxLightsPerCluster (Forge/Bevy pattern). */
+  width: number;
+  height: number;
+  /** Texel (cluster, slot): light index, or CLUSTER_TEXTURE_SENTINEL. */
+  data: Uint32Array;
+  offsets: Uint32Array;
+  counts: Uint32Array;
+}
+
 export interface FramePlan {
   /** Frame number this plan belongs to (0-based). */
   frame: number;
@@ -73,6 +123,14 @@ export interface FramePlan {
   hdr: boolean;
   /** PBR shader source selected for this backend / target format. */
   shaderSource: string;
+  /** Clustered light assignment (#44), present when lights were given. */
+  clusters?: ClusterAssignment;
+  /** How the cluster layout is produced: compute pass or CPU texture. */
+  clusterMode?: "compute" | "cpu-texture";
+  /** WebGPU: WGSL module + dispatch sizes + uploaded buffers (#61). */
+  clusterCompute?: ClusterComputePlan;
+  /** WebGL2: CPU assignment encoded as a cluster texture (#44). */
+  clusterTexture?: ClusterTexturePlan;
 }
 
 export interface RendererStats {
@@ -89,6 +147,10 @@ export interface RendererOptions {
   depthPrepass?: boolean;
   /** Clock for fps measurement; defaults to performance.now. */
   now?: () => number;
+  /** Point lights for clustered culling (#44), in view space (camera at origin, forward -Z). */
+  lights?: readonly PointLight[];
+  /** Froxel grid for #44. Defaults to DEFAULT_CLUSTER_GRID when lights given. */
+  clusterGrid?: ClusterGrid;
 }
 
 interface Entry {
@@ -115,6 +177,8 @@ export class ForwardPlusRenderer {
   private readonly entries: Entry[] = [];
   private readonly depthPrepass: boolean;
   private readonly now: () => number;
+  private readonly lights: readonly PointLight[];
+  private readonly clusterGrid: ClusterGrid | undefined;
   private frame = 0;
   private lastFrameAt: number | null = null;
   private lastFps = 0;
@@ -132,6 +196,8 @@ export class ForwardPlusRenderer {
       options.depthPrepass ??
       (device.kind === "webgl2" || !device.supportsCompute());
     this.now = options.now ?? (() => performance.now());
+    this.lights = options.lights ?? [];
+    this.clusterGrid = options.clusterGrid;
   }
 
   /** Upload a renderable's geometry once and cache its local AABB. */
@@ -208,6 +274,53 @@ export class ForwardPlusRenderer {
         ? wgslPbrFor({ ldr: !target.hdr })
         : glslPbrFor({ ldr: !target.hdr });
 
+    const grid = this.clusterGrid ?? DEFAULT_CLUSTER_GRID;
+    const clusters =
+      this.lights.length > 0 ? assignLights(this.lights, grid) : undefined;
+    // Dispatch/upload for real: WebGPU gets the count -> prefix-sum ->
+    // fill WGSL module with uploaded light/params buffers; WebGL2 gets
+    // the CPU assignment encoded as a texture. `clusters` stays as the
+    // CPU reference both backends are checked against.
+    let clusterCompute: ClusterComputePlan | undefined;
+    let clusterTexture: ClusterTexturePlan | undefined;
+    if (clusters && this.device.supportsCompute()) {
+      const sizes = clusterBufferSizes(grid);
+      const zero = (n: number) => new Uint32Array(n);
+      clusterCompute = {
+        entryPoints: {
+          count: "countMain",
+          prefix: "prefixMain",
+          fill: "fillMain",
+        },
+        dispatch: clusterDispatch(grid),
+        shader: clusterAssignmentWgsl(grid),
+        buffers: {
+          lights: this.device.createBuffer(
+            encodeClusterLights(this.lights),
+            "storage",
+          ),
+          params: this.device.createBuffer(
+            encodeClusterParams(grid),
+            "uniform",
+          ),
+          indices: this.device.createBuffer(zero(sizes.indices), "storage"),
+          offsets: this.device.createBuffer(zero(sizes.offsets), "storage"),
+          counts: this.device.createBuffer(zero(sizes.counts), "storage"),
+          rawCounts: this.device.createBuffer(zero(sizes.rawCounts), "storage"),
+        },
+        capacity: { indices: sizes.indices, clusters: clusterCount(grid) },
+      };
+    } else if (clusters) {
+      const tex = encodeClusterTexture(clusters);
+      clusterTexture = {
+        width: tex.width,
+        height: tex.height,
+        data: tex.data,
+        offsets: tex.offsets,
+        counts: tex.counts,
+      };
+    }
+
     return {
       frame: this.frame,
       backend: this.device.kind,
@@ -217,6 +330,16 @@ export class ForwardPlusRenderer {
       colorTargetFormat: target.format,
       hdr: target.hdr,
       shaderSource,
+      ...(clusters
+        ? {
+            clusters,
+            clusterMode: this.device.supportsCompute()
+              ? ("compute" as const)
+              : ("cpu-texture" as const),
+            ...(clusterCompute ? { clusterCompute } : {}),
+            ...(clusterTexture ? { clusterTexture } : {}),
+          }
+        : {}),
     };
   }
 
