@@ -59,8 +59,28 @@ def main() -> int:
                     "mention_roles": roles})
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(sorted(seen)))
-    if not args.init and new:
-        print(json.dumps(new, indent=2))
+    if not args.init:
+        if new:
+            print(json.dumps(new, indent=2))
+        # Work-state summary — always printed, so the agent sweeps even
+        # when there are no new Brady comments (the old bug: empty
+        # output → agent idled, never picking the next issue/PR).
+        state = []
+        for issue in api(f"repos/{REPO}/issues?state=open", "--paginate"):
+            num = issue["number"]
+            entry = {"number": num, "title": issue["title"],
+                     "labels": [l["name"] for l in issue.get("labels", [])],
+                     "milestone": issue.get("milestone", {}).get("title") if issue.get("milestone") else None,
+                     "comments": issue.get("comments", 0)}
+            if issue.get("pull_request"):
+                pr = api(f"repos/{REPO}/pulls/{num}")
+                entry.update({"is_pr": True, "head": pr["head"]["sha"][:7],
+                              "reviewDecision": pr.get("reviewDecision")})
+            else:
+                entry["is_pr"] = False
+            state.append(entry)
+        print("WORK-STATE (sweep this regardless of new comments):")
+        print(json.dumps(state, indent=2))
     return 0
 
 
