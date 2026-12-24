@@ -11,7 +11,7 @@ split is by prompt (skills), not by login.
 |---|---|---|---|
 | **Worker** | Pick one open issue → branch → implement → open PR → flag reviewer → merge only after PM final approval (Brady only when PM is unsure) | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
 | **Reviewer** | Watch notifications for ready PRs → read diff, run checks → comment verdict (`Approved:` / blocked); creates issues for missing work | `lumen-reviewer` (`cef1a3a39eb0`), every 5m, monitor-gated | `lumen-reviewer` |
-| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; triage Brady's own issues; create issues from Brady's review comments; answer any `@lumen-pm` mention; opine on PRs (`PM opinion:`); final approver after reviewer `Approved:` — `PM approved:` comment unless unsure, then ask Brady | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
+| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; triage Brady's own issues; create issues from Brady's review comments; answer any `@lumen-pm` mention; opine on PRs (`PM opinion:`); final approver after reviewer `Approved:` — `gh pr review --approve` as `bradylangdale` (`PM approved:` body; PM only) unless unsure, then ask Brady | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
 | **Brady** | Final approval only when PM is unsure: `gh pr review <n> --approve` (switch to `bradylangdale`) | — | — |
 
 ## Mention convention
@@ -35,15 +35,17 @@ issue (p0, earliest milestone)
     Brady-authored issues, creates issues from Brady's review
     comments, answers `@lumen-pm` mentions, posts `PM opinion:`
     on open PRs, then — after reviewer `Approved:` — gives final
-    approval with `PM approved:` (comment form; PM and worker share
-    the agent login, so no GitHub --approve) unless unsure, in which
-    case PM asks `@bradylangdale` in chat and waits for Brady APPROVED
-    (binary: PM either actually approves the PR with `PM approved:`
+    approval with `gh pr review --approve` as `bradylangdale`
+    (`PM approved:` body; PM only — worker/reviewer never approve
+    with that login, and PM switches back to `bradylangdale-agent`
+    after) unless unsure, in which case
+    PM asks `@bradylangdale` in chat and waits for Brady APPROVED
+    (binary: PM either actually approves the PR with `bradylangdale`
     or requests Brady — no third state)
-  → worker confirms the written `Approved:` and `PM approved:`
-    comments exist (blocked → worker fixes, re-flags, reviewer
+  → worker confirms the written `Approved:` and a `PM approved:`
+    review by `bradylangdale` exist (blocked → worker fixes, re-flags, reviewer
     nudges if no update; no PM/Brady ping until approval)
-  → worker merges on `PM approved:` + green CI (or Brady APPROVED + green CI when PM was unsure): gh pr merge <n> --squash --delete-branch
+  → worker merges on `PM approved:` review by `bradylangdale` + green CI (or Brady APPROVED + green CI when PM was unsure): gh pr merge <n> --squash --delete-branch
   → PM moves card → Done
 ```
 
@@ -67,8 +69,8 @@ instead of guessing.
 ## Guardrails
 
 - Author never reviews; reviewer never approves; worker never
-  merges without `PM approved:` (or Brady `APPROVED` when PM was
-  unsure) + green CI; PM never edits code or merges, and approves
-  only after a reviewer `Approved:`.
+  merges without `PM approved:` review by `bradylangdale` (PM only)
+  or Brady `APPROVED` when PM was unsure, + green CI; PM never edits
+  code or merges, and approves only after a reviewer `Approved:`.
 - One card In Progress per agent, one PR at a time.
 - If CI fails, the worker fixes the same branch — no second PR.
