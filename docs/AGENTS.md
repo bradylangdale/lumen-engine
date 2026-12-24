@@ -10,7 +10,7 @@ split is by prompt (skills), not by login.
 |---|---|---|---|
 | **Worker** | Pick one open issue → branch → implement → open PR → flag reviewer → merge only after Brady approves | `lumen-worker` (`f673407fda1b`), every 10m, monitor-gated | `lumen-worker` |
 | **Reviewer** | Watch notifications for ready PRs → read diff, run checks → comment verdict (`Approved:` / blocked); creates issues for missing work | `lumen-reviewer` (`cef1a3a39eb0`), every 5m, monitor-gated | `lumen-reviewer` |
-| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; opine on PRs (`PM opinion:`); big decisions → ask Brady in this chat | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
+| **PM** | Review board + issues against SCOPE/ARCHITECTURE/DECISIONS → triage, label, milestone, move Workflow cards; comment on issues after reviewer creates them; triage Brady's own issues; create issues from Brady's review comments; answer any `@lumen-pm` mention; opine on PRs (`PM opinion:`); big decisions → ask Brady in this chat | `lumen-pm` (`e4d03fb15f06`), every 15m, monitor-gated, attached to this session | `lumen-pm` |
 | **Brady** | Final approval only: `gh pr review <n> --approve` (switch to `bradylangdale`) | — | — |
 
 ## Pipeline
@@ -22,7 +22,10 @@ issue (p0, earliest milestone)
   → worker implements, verifies, opens PR
   → worker comments "Reviewer: ready for review" (no Brady ping yet)
   → reviewer reads diff + CI, comments `Approved: <verdict>` or `blocked — …` (written approval on the PR); reviewer creates issues for missing work
-  → PM comments `PM triage:` on reviewer-created issues and `PM opinion:` on open PRs
+  → PM comments `PM triage:` on reviewer-created issues, triages
+    Brady-authored issues, creates issues from Brady's review
+    comments, answers `@lumen-pm` mentions, and posts `PM opinion:`
+    on open PRs
   → worker confirms the written `Approved:` comment exists, agrees,
     then comments "@bradylangdale ready for your final approval"
     (blocked → worker fixes, re-flags)
