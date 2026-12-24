@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { clusterDemoLights } from "./clusters";
 import { type Capabilities, createRenderDevice } from "./device";
 import { mat4Identity, mat4Multiply, mat4Perspective } from "./math";
 import { Node } from "./node";
@@ -125,6 +126,84 @@ describe("ForwardPlusRenderer", () => {
     expect(draw.worldMatrix[12]).toBeCloseTo(5);
   });
 
+  it("reports clustered lights as compute on WebGPU and cpu-texture on WebGL2", () => {
+    const lights = [{ position: [0, 0, -4] as const, radius: 100 }];
+    const gpu = new ForwardPlusRenderer(
+      createRenderDevice("webgpu", webgpuCaps),
+      { lights },
+    );
+    addBox(gpu, "box");
+    const gpuPlan = gpu.planFrame();
+    expect(gpuPlan.clusterMode).toBe("compute");
+    expect(gpuPlan.clusters?.total).toBeGreaterThan(0);
+
+    const gl = new ForwardPlusRenderer(
+      createRenderDevice("webgl2", webgl2Caps),
+      { lights },
+    );
+    addBox(gl, "box");
+    const glPlan = gl.planFrame();
+    expect(glPlan.clusterMode).toBe("cpu-texture");
+    // Same offset/count layout on both backends.
+    expect(glPlan.clusters?.counts).toEqual(gpuPlan.clusters?.counts);
+    expect(glPlan.clusters?.indices).toEqual(gpuPlan.clusters?.indices);
+  });
+
+  it("dispatches WebGPU compute and uploads a WebGL2 texture for the demo scene", () => {
+    const lights = clusterDemoLights();
+    const gpu = new ForwardPlusRenderer(
+      createRenderDevice("webgpu", webgpuCaps),
+      { lights },
+    );
+    addBox(gpu, "box");
+    const gpuPlan = gpu.planFrame();
+    expect(gpuPlan.clusterCompute?.entryPoints).toEqual({
+      count: "countMain",
+      prefix: "prefixMain",
+      fill: "fillMain",
+    });
+    expect(gpuPlan.clusterCompute?.dispatch.count).toEqual([14, 1, 1]);
+    expect(gpuPlan.clusterCompute?.dispatch.prefix).toEqual([1, 1, 1]);
+    expect(gpuPlan.clusterCompute?.shader).toContain(
+      "indices[offsets[cluster] + slot]",
+    );
+    expect(gpuPlan.clusterCompute?.capacity).toEqual({
+      indices: 864 * 23,
+      clusters: 864,
+    });
+    expect(gpuPlan.clusterCompute?.buffers.indices.byteLength).toBe(
+      864 * 23 * 4,
+    );
+    expect(gpuPlan.clusterCompute?.buffers.lights.byteLength).toBe(
+      lights.length * 16,
+    );
+    expect(gpuPlan.clusterCompute?.buffers.params.byteLength).toBe(32);
+    expect(gpuPlan.clusterTexture).toBeUndefined();
+    expect(gpuPlan.clusters?.total).toBeGreaterThan(0);
+
+    const gl = new ForwardPlusRenderer(
+      createRenderDevice("webgl2", webgl2Caps),
+      { lights },
+    );
+    addBox(gl, "box");
+    const glPlan = gl.planFrame();
+    expect(glPlan.clusterCompute).toBeUndefined();
+    expect(glPlan.clusterTexture?.width).toBe(864);
+    expect(glPlan.clusterTexture?.height).toBe(23);
+    expect(glPlan.clusterTexture?.data.length).toBe(864 * 23);
+    expect(glPlan.clusterTexture?.counts).toEqual(gpuPlan.clusters?.counts);
+    expect(glPlan.clusters?.indices).toEqual(gpuPlan.clusters?.indices);
+  });
+
+  it("omits clusters when no lights are given", () => {
+    const renderer = new ForwardPlusRenderer(
+      createRenderDevice("webgpu", webgpuCaps),
+    );
+    addBox(renderer, "box");
+    const plan = renderer.planFrame();
+    expect(plan.clusters).toBeUndefined();
+    expect(plan.clusterMode).toBeUndefined();
+  });
   it("records fps and draw-call counters, and publishes __lumen globals", () => {
     let t = 0;
     const renderer = new ForwardPlusRenderer(
