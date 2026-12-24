@@ -47,6 +47,27 @@ Title: `[area] short imperative`. Body:
 ## Notes
 ```
 
+## Merge gate (#18)
+
+`main` branch protection (GitHub-native, ADR-007): required status
+checks `check`, `docs`, and `docker` (Dockerized CI in `Dockerfile.ci`,
+same typecheck/test/docs-check inside a pinned Node 22 + pnpm 10.0.0
+image) plus 1 approving review, author != reviewer (GitHub enforces
+this: a PR author cannot approve their own PR). `enforce_admins`
+is off so `bradylangdale` can break glass; no merge lands until all
+three contexts are green and the approval is present. `ping` is
+deliberately not a required context — it reacts to Brady comments
+and reviews, it is not a gate.
+
+Apply / re-apply (as `bradylangdale`):
+
+```bash
+gh api -X PUT repos/bradylangdale/lumen-engine/branches/main/protection \
+  -f required_status_checks='{"strict":true,"contexts":["check","docs","docker"]}' \
+  -F required_pull_request_reviews='{"required_approving_review_count":1}' \
+  -F enforce_admins=false
+```
+
 ## Milestone gates
 
 A milestone closes only when its SCOPE exit criterion is shown

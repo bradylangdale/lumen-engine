@@ -6,9 +6,10 @@ Status: scoped 2026-12-24, implemented in `.github/workflows/`.
 ## Principles
 
 1. **PRs check, `main` deploys.** Nothing reaches `main` without CI
-   green + 1 approval (branch protection already enforces this).
-   Deploy is a separate job on `push: main` only — a PR never
-   publishes.
+   green + 1 approval (branch protection enforces this — see the
+   merge gate in [PROJECT-MANAGEMENT.md](PROJECT-MANAGEMENT.md); it
+   was absent until #18). Deploy is a separate job on `push: main`
+   only — a PR never publishes.
 2. **Docs are generated, not hand-built.** Source is `docs/*.md` +
    `README.md`; `scripts/build-docs.py` (stdlib Python, no npm
    dependency) renders `_site/`. No committed HTML to drift.
@@ -35,9 +36,10 @@ Status: scoped 2026-12-24, implemented in `.github/workflows/`.
 |---|---|---|
 | `check` | PR + push to `main` | Node 22, pnpm (version from `packageManager`), `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test` |
 | `docs` | PR + push to `main` | `python3 scripts/build-docs.py --check` (renders to a temp dir, fails on bad markdown) |
+| `docker` | PR + push to `main` | `Dockerfile.ci` (pinned Node 22.12.0 + pnpm 10.0.0 + Python) builds, then `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, and `build-docs.py --check` run inside the image |
 
-CI job name `check` is the branch-protection context — keep it
-stable; renames require a protection update.
+CI job names `check`, `docs`, and `docker` are the branch-protection
+contexts — keep them stable; renames require a protection update.
 
 ## CD — `.github/workflows/deploy.yml`
 
