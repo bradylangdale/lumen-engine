@@ -95,6 +95,23 @@ describe("prefilterEquirectangular", () => {
     ).toThrow(/>= 0/);
   });
 
+  it("prefilters a tiny 4x2 uniform source without NaNs", () => {
+    // Regression: sampleEquirect read x0=-1 when u < 0.5/width, so a
+    // 4-wide source produced NaNs; the 64-wide spot source rarely hit it.
+    const env = prefilterEquirectangular(
+      { data: new Float32Array(4 * 2 * 3).fill(1), width: 4, height: 2 },
+      { baseResolution: 4, samples: 4 },
+    );
+    for (const mip of env.mips) {
+      for (const face of mip.faces) {
+        for (const v of face) expect(Number.isFinite(v)).toBe(true);
+      }
+    }
+    const sample = samplePrefiltered(env, [0, 1, 0], 0.5);
+    expect(sample.every(Number.isFinite)).toBe(true);
+    expect(sample[0]).toBeCloseTo(1, 1);
+  });
+
   it("produces a mip chain with halving sizes and roughness 0 -> 1", () => {
     const env = prefilterEquirectangular(spotSource(), {
       baseResolution: 8,

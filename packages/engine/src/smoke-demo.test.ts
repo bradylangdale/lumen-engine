@@ -2,9 +2,14 @@ import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/pbr-quad.gltf?raw";
 import { OrbitCamera } from "./camera";
 import { type Capabilities, createRenderDevice } from "./device";
+import { ENV_PRESETS, EnvCache, environmentRadiance } from "./env";
 import { mat4Multiply } from "./math";
 import { ForwardPlusRenderer } from "./renderer";
-import { createSmokeScene } from "./smoke-demo";
+import {
+  createSmokeEnv,
+  createSmokeScene,
+  smokeDemoLights,
+} from "./smoke-demo";
 
 const webgpuCaps: Capabilities = {
   backend: "webgpu",
@@ -115,5 +120,94 @@ describe("M1-8 smoke demo scene", () => {
     );
     expect(plan.culled).toBe(2);
     expect(plan.passes[0]?.drawCalls).toHaveLength(0);
+  });
+});
+
+describe("M1-8 integrated smoke scene (#44/#61 clusters + #42 env)", () => {
+  function integratedRenderer(backend: "webgpu" | "webgl2") {
+    const caps = backend === "webgpu" ? webgpuCaps : webgl2Caps;
+    const renderer = new ForwardPlusRenderer(
+      createRenderDevice(backend, caps),
+      { lights: smokeDemoLights() },
+    );
+    expect(createSmokeScene(renderer, fixture as string)).toEqual([
+      "smoke-box",
+      "pbr-quad",
+    ]);
+    return renderer;
+  }
+
+  it("WebGPU: smoke scene plans compute clusters over >1 cluster", () => {
+    const plan = integratedRenderer("webgpu").planFrame(orbitViewProj());
+    expect(plan.backend).toBe("webgpu");
+    expect(plan.clusterMode).toBe("compute");
+    expect(plan.clusterCompute).toBeDefined();
+    expect(plan.clusterTexture).toBeUndefined();
+    const occupied = [...(plan.clusters?.counts ?? [])].filter(
+      (c) => c > 0,
+    ).length;
+    expect(occupied).toBeGreaterThan(1);
+    expect(plan.passes[0]?.drawCalls).toHaveLength(2);
+  });
+
+  it("WebGL2: smoke scene plans CPU texture clusters over >1 cluster", () => {
+    const plan = integratedRenderer("webgl2").planFrame(orbitViewProj());
+    expect(plan.backend).toBe("webgl2");
+    expect(plan.clusterMode).toBe("cpu-texture");
+    expect(plan.clusterTexture).toBeDefined();
+    expect(plan.clusterCompute).toBeUndefined();
+    const occupied = [...(plan.clusters?.counts ?? [])].filter(
+      (c) => c > 0,
+    ).length;
+    expect(occupied).toBeGreaterThan(1);
+    expect(plan.passes.map((p) => p.kind)).toEqual(["depthPrepass", "main"]);
+  });
+
+  it("cluster assignment agrees across backends", () => {
+    const gpu = integratedRenderer("webgpu").planFrame(orbitViewProj());
+    const gl = integratedRenderer("webgl2").planFrame(orbitViewProj());
+    expect(gl.clusters?.counts).toEqual(gpu.clusters?.counts);
+    expect(gl.clusters?.indices).toEqual(gpu.clusters?.indices);
+  });
+
+  it("smoke env is cached per scene and feeds metal vs dielectric", () => {
+    const cache = new EnvCache();
+    const env = createSmokeEnv(cache);
+    expect(createSmokeEnv(cache)).toBe(env);
+    expect(cache.has("smoke-uniform-env")).toBe(true);
+
+    // Up-facing surface, viewer from -Z (same convention as env.test).
+    const metal = environmentRadiance(
+      [0, 1, 0],
+      [0, 0, -1],
+      {
+        albedo: [1, 1, 1],
+        metalness: ENV_PRESETS.metal.metalness,
+        roughness: ENV_PRESETS.metal.roughness,
+      },
+      env,
+    );
+    const dielectric = environmentRadiance(
+      [0, 1, 0],
+      [0, 0, -1],
+      {
+        albedo: [0.8, 0.2, 0.2],
+        metalness: ENV_PRESETS.dielectric.metalness,
+        roughness: ENV_PRESETS.dielectric.roughness,
+      },
+      env,
+    );
+    // Uniform env: every mip is exactly 1.0. At ndv=0 (normal up,
+    // viewer from -Z) Schlick Fresnel is 1 for both, so metal is
+    // pure spec = 1.0 and dielectric adds its diffuse term on top
+    // (albedo/PI * 1.0), hence dielectric > metal in red and
+    // red-dominant. (env.test's spot source makes metal win instead.)
+    expect(metal).toEqual([1, 1, 1]);
+    expect(dielectric[0]).toBeGreaterThan(metal[0]);
+    expect(dielectric[0]).toBeGreaterThan(0);
+    expect(dielectric[1]).toBeLessThan(dielectric[0]);
+
+    expect(cache.disposeForScene("smoke")).toBe(1);
+    expect(cache.has("smoke-uniform-env")).toBe(false);
   });
 });
