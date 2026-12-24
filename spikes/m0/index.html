@@ -1,33 +1,218 @@
 <!doctype html>
-<!-- M0 spike: capability detection only. No engine. See docs/ROADMAP.md -->
-<html><head><meta charset="utf-8"><title>Lumen M0 — Capabilities</title>
-<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px}canvas{width:640px;height:360px;background:#000}</style></head>
+<!-- M0 spike #2: capability detection only. No engine. Raw APIs only.
+     Acceptance: report backend, compute, HDR, MSAA on desktop Chrome
+     and one Android device. Triangle rendering is #3, Pyodide is #4
+     (Pyodide probe kept here as a secondary signal, not blocking #2).
+     Machine-readable result: window.__lumenCapabilities__ + a final
+     CAPABILITIES_JSON line in #out. -->
+<html lang="en"><head><meta charset="utf-8"><title>Lumen M0 — Capabilities</title>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:640px;height:360px;background:#000}</style></head>
 <body>
-<h1>Lumen M0 — capability spike</h1>
-<p>Detects WebGPU / WebGL2, loads Pyodide, draws a triangle with
-whichever backend is available. If this page is blank, nothing else matters.</p>
+<h1>Lumen M0 — capability spike (#2)</h1>
+<p>Detects WebGPU / WebGL2, compute, HDR and MSAA support, and picks a
+backend. If this page is blank, nothing else matters.</p>
 <canvas id="c" width="640" height="360"></canvas>
 <pre id="out">running…</pre>
 <script type="module">
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
-log('navigator.gpu:', 'gpu' in navigator ? 'yes' : 'no');
-let gl = document.querySelector('#c').getContext('webgl2');
-log('webgl2:', gl ? gl.getParameter(gl.VERSION) : 'no');
-const t0 = performance.now();
-try {
-  const { loadPyodide } = await import('https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.mjs');
-  const py = await loadPyodide();
-  log('pyodide loaded in', Math.round(performance.now() - t0), 'ms');
-  log('python:', py.runPython('1+1'));
-} catch (e) { log('pyodide failed:', e.message); }
-if ('gpu' in navigator) {
+
+const result = {
+  when: new Date().toISOString(),
+  userAgent: navigator.userAgent,
+  platform: navigator.platform || '',
+  isAndroid: /Android/i.test(navigator.userAgent),
+  backend: null,            // 'webgpu' | 'webgl2' | null
+  webgpu: null, webgl2: null, pyodide: null,
+};
+
+const pick = (obj, keys) => Object.fromEntries(
+  keys.filter(k => obj && obj[k] !== undefined).map(k => [k, obj[k]]));
+
+async function probeWebGPU() {
+  const r = { present: 'gpu' in navigator, adapter: null, device: null,
+              compute: null, hdr: null, msaa: null, features: [], limits: {} };
+  if (!r.present) return r;
   try {
-    const adapter = await navigator.gpu.requestAdapter();
-    log('webgpu adapter:', adapter ? adapter.description || adapter.features.size + ' features' : 'none');
-    log('webgpu: OK (triangle render is M0 task 2)');
-  } catch (e) { log('webgpu adapter error:', e.message); }
+    // Headless / flag-dependent builds can return null on the first call;
+    // try default, high-performance, then a forced fallback adapter.
+    let adapter = null;
+    const attempts = [
+      {}, { powerPreference: 'high-performance' },
+      { powerPreference: 'high-performance', forceFallbackAdapter: true },
+      { type: 'cpu' },
+    ];
+    for (const opts of attempts) {
+      try { adapter = await navigator.gpu.requestAdapter(opts); }
+      catch { adapter = null; }
+      if (adapter) { r.adapterOptions = opts; break; }
+    }
+    if (!adapter) { r.adapter = 'none'; return r; }
+    r.adapter = {
+      isFallbackAdapter: adapter.isFallbackAdapter ?? null,
+      description: adapter.description || '',
+      vendor: adapter.vendor || '',
+      features: [...adapter.features].sort(),
+      limits: pick(adapter.limits, ['maxBufferSize','maxTextureDimension','maxTextureArrayLayers',
+        'maxUniformBuffersPerShaderStage','maxUniformBufferBindingSize','maxBindGroups',
+        'maxBindingsPerBindGroup','maxVertexBuffers','maxVertexBufferArrayStride',
+        'maxComputeWorkgroupSizeX','maxComputeWorkgroupSizeY','maxComputeWorkgroupSizeZ',
+        'maxComputeWorkgroupStorageSize','maxComputeInvocationsPerWorkgroup',
+        'maxComputeWorkgroupsPerDimension','maxComputeWorkgroupInvocations',
+        'maxMultisampleCount','maxTextureDimension','minUniformBufferBindingSize',
+        'maxStorageBufferBindingSize','maxSampleVariants']),
+    };
+    r.features = r.adapter.features;
+    // Compute: a device that can build a 1-workgroup compute pipeline.
+    let device;
+    try {
+      device = await adapter.requestDevice();
+      r.device = 'ok';
+    } catch (e) { r.device = 'requestDevice failed: ' + e.message; return r; }
+    try {
+      device.createComputePipeline({
+        layout: 'auto',
+        compute: { module: device.createShaderModule({ code:
+          '@compute @workgroup_size(1) fn main() {}' }) },
+      });
+      r.compute = true;
+    } catch (e) { r.compute = false; r.computeError = e.message; }
+    // HDR: float render-attachment textures (16f and 32f).
+    for (const format of ['rgba16float', 'rgba32float']) {
+      try {
+        const tex = device.createTexture({ size: { width: 1, height: 1 },
+          format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        tex.destroy();
+        r['hdr_' + format] = true;
+      } catch { r['hdr_' + format] = false; }
+    }
+    r.hdr = r.hdr_rgba16float || r.hdr_rgba32float;
+    // MSAA: a render pipeline with multisampleCount 4 validates against
+    // the device; needs only a shader, no canvas surface.
+    try {
+      const shader = device.createShaderModule({ code:
+        '@vertex fn v() -> @builtin(position) vec4<f32> { return @vec4<f32>(0.0,0.0,0.0,1.0); }\n' +
+        '@fragment fn f() -> @location(0) vec4<f32> { return @vec4<f32>(1.0,0.0,0.0,1.0); }' });
+      device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: shader, entryPoint: 'v' },
+        fragment: { module: shader, entryPoint: 'f', targets: [{ format: 'rgba8unorm' }] },
+        multisample: { count: 4 },
+      });
+      r.msaa = true;
+    } catch (e) { r.msaa = false; r.msaaError = e.message; }
+    device.destroy();
+  } catch (e) { r.adapterError = e.message; }
+  return r;
 }
+
+function probeWebGL2() {
+  const r = { present: false, version: null, renderer: null, vendor: null,
+              compute: false, hdr: null, msaa: null, extensions: [] };
+  const canvas = document.createElement('canvas');
+  let gl;
+  try { gl = canvas.getContext('webgl2', { antialias: true, alpha: false, depth: true, stencil: false }); }
+  catch (e) { r.error = e.message; return r; }
+  if (!gl) return r;
+  r.present = true;
+  r.version = gl.getParameter(gl.VERSION);
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    r.renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+    r.vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+  }
+  // WebGL2 has no getExtensions() enumeration — probe a known list.
+  const CANDIDATES = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float',
+    'EXT_sRGB', 'EXT_texture_float_linear',
+    'EXT_texture_half_float_linear', 'OES_texture_float', 'OES_texture_half_float',
+    'OES_texture_float_linear', 'OES_texture_half_float_linear',
+    'WEBGL_depth_texture', 'EXT_depth_texture', 'WEBGL_multisample',
+    'EXT_multisample', 'ANGLE_instanced_arrays', 'EXT_disjoint_timer_query',
+    'EXT_shader_texture_lod', 'OES_standard_derivatives', 'WEBGL_lose_context'];
+  r.extensions = CANDIDATES.filter(n => { try { return !!gl.getExtension(n); } catch { return false; } });
+  const has = n => r.extensions.includes(n);
+  r.hdr_extensions = {
+    EXT_color_buffer_float: has('EXT_color_buffer_float'),
+    EXT_color_buffer_half_float: has('EXT_color_buffer_half_float'),
+    OES_texture_half_float: has('OES_texture_half_float'),
+  };
+  // HDR probe: allocate a float renderbuffer and bind it.
+  const floatFormats = [];
+  if (gl.getExtension('EXT_color_buffer_float')) floatFormats.push(['RGBA32F', gl.RGBA32F]);
+  if (gl.getExtension('EXT_color_buffer_half_float')) floatFormats.push(['RGBA16F', gl.RGBA16F]);
+  for (const [name, fmt] of floatFormats) {
+    const rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, fmt, 2, 2);
+    r['hdr_' + name] = gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== undefined &&
+      gl.getError() === gl.NO_ERROR;
+    gl.deleteRenderbuffer(rb);
+  }
+  r.hdr = floatFormats.some(([n]) => r['hdr_' + n]);
+  // MSAA: MAX_SAMPLES is the WebGL2 capability parameter (max samples in
+  // a multisample renderbuffer / antialiased draw). The explicit
+  // renderbufferStorageMultisample allocation is attempted too, but on
+  // ANGLE/Vulkan it can INVALID_OPERATION even at samples<=MAX_SAMPLES,
+  // so it is reported as a separate signal, not the gate.
+  r.msaa_maxSamples = gl.MAX_SAMPLES !== undefined ? gl.getParameter(gl.MAX_SAMPLES) : null;
+  const fn = gl.renderbufferStorageMultisample || gl.renderbufferStorageMultisampleANGLE;
+  if (typeof fn === 'function') {
+    for (const [label, fmt] of [['DEPTH_COMPONENT16', gl.DEPTH_COMPONENT16], ['RGBA8', gl.RGBA8]]) {
+      const rb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      fn.call(gl, 4, fmt, gl.RENDERBUFFER, 2, 2);
+      const err = gl.getError();
+      r['msaa_renderbuffer_' + label] = err === gl.NO_ERROR;
+      r['msaa_renderbuffer_error_' + label] = err === gl.NO_ERROR ? 0 : err;
+      gl.deleteRenderbuffer(rb);
+      if (r['msaa_renderbuffer_' + label]) break;
+    }
+  } else { r.msaa_renderbuffer = false; r.msaaError = 'no renderbufferStorageMultisample'; }
+  r.msaa = (r.msaa_maxSamples ?? 0) >= 2;
+  return r;
+}
+
+async function probePyodide() {
+  const t0 = performance.now();
+  try {
+    const { loadPyodide } = await import('https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.mjs');
+    const py = await loadPyodide();
+    const ms = Math.round(performance.now() - t0);
+    const onePlusOne = py.runPython('1+1');
+    return { ok: true, loadMs: ms, '1+1': onePlusOne, version: py.versionString || 'unknown' };
+  } catch (e) { return { ok: false, loadMs: Math.round(performance.now() - t0), error: e.message }; }
+}
+
+log('platform:', result.platform, '| android:', result.isAndroid);
+log('userAgent:', result.userAgent);
+
+try {
+  result.webgl2 = probeWebGL2();
+} catch (e) { result.webgl2 = { present: false, error: e.message, hdr: null, msaa: null }; }
+log('webgl2:', result.webgl2.present ? result.webgl2.version : 'no',
+    '| renderer:', result.webgl2.renderer || '?',
+    '| hdr:', result.webgl2.hdr, '| msaa:', result.webgl2.msaa,
+    '| error:', result.webgl2.error || '');
+
+result.webgpu = await probeWebGPU();
+log('webgpu:', result.webgpu.present ? 'present' : 'no',
+    '| adapter:', (result.webgpu.adapter && typeof result.webgpu.adapter === 'object'
+        ? (result.webgpu.adapter.description || 'adapter-ok') : result.webgpu.adapter) || 'none',
+    '| device:', result.webgpu.device,
+    '| compute:', result.webgpu.compute, '| hdr:', result.webgpu.hdr, '| msaa:', result.webgpu.msaa);
+
+result.backend = result.webgpu.device === 'ok' ? 'webgpu'
+               : result.webgl2.present ? 'webgl2' : null;
+document.documentElement.dataset.backend = result.backend || 'none';
+log('backend:', result.backend || 'none');
+
+result.pyodide = await probePyodide();
+log('pyodide:', result.pyodide.ok
+    ? `ok in ${result.pyodide.loadMs} ms, 1+1=${result.pyodide['1+1']}`
+    : 'failed: ' + result.pyodide.error);
+
+window.__lumenCapabilities__ = result;
+log('CAPABILITIES_JSON: ' + JSON.stringify(result));
 log('done');
 </script>
 </body></html>
