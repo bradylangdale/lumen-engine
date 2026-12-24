@@ -19,9 +19,10 @@ issue (p0, earliest milestone)
   → worker branches feat/<issue>-<slug>
   → worker implements, verifies, opens PR
   → worker comments "Reviewer: ready for review" (no Brady ping yet)
-  → reviewer reads diff + CI, comments "Reviewer verdict: clean" or "blocked — …"
-  → worker agrees with a clean verdict, then comments
-    "@bradylangdale ready for your final approval" (blocked → worker fixes, re-flags)
+  → reviewer reads diff + CI, comments `Approved: <verdict>` or `blocked — …` (written approval on the PR)
+  → worker confirms the written `Approved:` comment exists, agrees,
+    then comments "@bradylangdale ready for your final approval"
+    (blocked → worker fixes, re-flags)
   → Brady approves (reviewDecision: APPROVED)
   → worker merges: gh pr merge <n> --squash --delete-branch
 ```
