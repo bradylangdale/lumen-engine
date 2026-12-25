@@ -1,332 +1,263 @@
 #!/usr/bin/env python3
-"""Render docs/*.md + README.md to a static _site/ for GitHub Pages.
+"""Build the lumen-engine docs site (#78: Astro Starlight + TypeDoc).
 
-Stdlib only. Usage:
-    python3 scripts/build-docs.py [--out _site] [--check]
---check renders to a temp dir and only validates; used by CI.
+The site itself is built by `pnpm --filter @lumen/docs build` (Astro
+Starlight, docs/*.md synced by apps/docs/sync-content.mjs, API reference
+generated from packages/*/src/*.ts by starlight-typedoc). This script
+orchestrates that build, themes the 5 demo/spike pages, and validates:
+
+1. Every internal href in every built HTML file resolves to a file in the
+   output tree (with the /lumen-engine base applied).
+2. Every demo/spike source exists and lands in the output tree.
+3. The API reference actually contains the package exports.
+4. Every export in packages/*/src/*.ts carries a JSDoc summary (TypeDoc
+   renders nothing useful without one — the old shallow api.html bug).
+
+Usage: python3 scripts/build-docs.py [--out DIR] [--check]
+  --check  build into a temp dir and report; exit non-zero on any failure.
 """
-import argparse, html, json, os, re, shutil, subprocess, sys, tempfile
-from datetime import datetime, timezone
+
+from __future__ import annotations
+
+import argparse
+import html.parser
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "/lumen-engine"
 
-NAV = [
-    ("README.md", "Home"), ("docs/SCOPE.md", "Scope"),
-    ("docs/ARCHITECTURE.md", "Architecture"), ("docs/DECISIONS.md", "Decisions"),
-    ("docs/ROADMAP.md", "Roadmap"), ("docs/PROJECT-MANAGEMENT.md", "Project management"),
-    ("docs/GITHUB-SETUP.md", "GitHub setup"), ("docs/CI-CD.md", "CI/CD & Pages"),
-    ("docs/AGENTS.md", "Two-agent workflow"),
-    ("docs/M0-PRIOR-ART.md", "M0 prior art"),
-    ("docs/M1-CORE-SCOPE.md", "M1 core scope"),
-    ("docs/PLANNING.md", "Planning"),
-]
-
-# Nav-only pages generated from source (no hand-edited .md to drift): the
-# demo index and the API reference, both built by main() below.
-EXTRA_NAV = [("demos.html", "Demos"), ("api.html", "API reference")]
-
-# (source file, destination under _site/demos/, title, description, issue)
-# Demos are self-contained pages (only pyodide.html fetches its runtime from
-# CDN), so they can be copied verbatim and run straight from the site.
+# (source, destination, title, description, issue)
 DEMOS = [
     ("apps/web/demo.html", "demos/smoke/index.html",
-     "M1 smoke demo", "PBR box + glTF quad, orbit camera, forward+, HDR env — the #46 product-verification page.", "#46"),
+     "M1 smoke demo",
+     "PBR box + glTF quad, orbit camera, forward+ plan, HDR env — the product-verification page (#46).",
+     "#46"),
     ("spikes/m0/index.html", "demos/m0/capabilities.html",
-     "M0 capabilities", "WebGPU/WebGL2, compute, HDR and MSAA detection.", "#2"),
+     "M0 capabilities",
+     "WebGPU/WebGL2, compute, HDR and MSAA detection.",
+     "#2"),
     ("spikes/m0/triangle.html", "demos/m0/triangle.html",
-     "M0 triangle", "Same triangle via raw WebGPU and raw WebGL2.", "#3"),
+     "M0 triangle",
+     "Same triangle via raw WebGPU and raw WebGL2.",
+     "#3"),
     ("spikes/m0/pyodide.html", "demos/m0/pyodide.html",
-     "M0 Pyodide", "Real CPython in a Web Worker — the Python scripting proof.", "#4"),
+     "M0 Pyodide",
+     "Real CPython in a Web Worker — the Python scripting proof.",
+     "#4"),
     ("spikes/m0/perf.html", "demos/m0/perf.html",
-     "M0 frame-time harness", "fps, p50/p95/max frame time and JS heap.", "#5"),
+     "M0 frame-time harness",
+     "fps, p50/p95/max frame time and JS heap.",
+     "#5"),
 ]
-
-
-def slug(rel: str) -> str:
-    return "index" if rel == "README.md" else Path(rel).stem.lower()
-
-
-def rewrite_link(url: str) -> str:
-    """docs/X.md -> x.html; README.md -> index.html; keep external as-is."""
-    if url.startswith(("http://", "https://", "#", "mailto:")):
-        return url
-    path, _, frag = url.partition("#")
-    if path.endswith(".md"):
-        target = "index.html" if Path(path).name == "README.md" else Path(path).stem.lower() + ".html"
-        return target + (f"#{frag}" if frag else "")
-    return url
-
-
-def inline(text: str) -> str:
-    text = html.escape(text)
-    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
-    text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
-    text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
-    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", lambda m: f'<a href="{rewrite_link(html.unescape(m.group(2)))}">{m.group(1)}</a>', text)
-    return text
-
-
-def render_table(lines):
-    header = [c.strip() for c in lines[0].strip("|").split("|")]
-    body = []
-    for row in lines[2:]:
-        cells = [c.strip() for c in row.strip("|").split("|")]
-        body.append(f"<tr>{''.join(f'<td>{inline(c)}</td>' for c in cells)}</tr>")
-    head = "".join(f"<th>{inline(c)}</th>" for c in header)
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>"
-
-
-def render(md: str) -> str:
-    out, para, lst, in_code = [], [], None, False
-    code = []
-    lines = md.splitlines()
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if line.startswith("```"):
-            if not in_code:
-                in_code, code = True, []
-            else:
-                out.append(f"<pre><code>{html.escape(chr(10).join(code))}</code></pre>")
-                in_code = False
-            i += 1; continue
-        if in_code:
-            code.append(line); i += 1; continue
-        if line.startswith("|") and i + 1 < len(lines) and re.match(r"^\|[\s:|-]+\|$", lines[i + 1].strip()):
-            tbl = []
-            while i < len(lines) and lines[i].startswith("|"):
-                tbl.append(lines[i]); i += 1
-            out.append(render_table(tbl)); continue
-        m = re.match(r"^(#{1,6})\s+(.*)$", line)
-        if m:
-            level, title = len(m.group(1)), m.group(2).strip()
-            out.append(f"<h{level}>{inline(title)}</h{level}>"); i += 1; continue
-        if line.startswith("> "):
-            out.append(f"<blockquote>{inline(line[2:].strip())}</blockquote>"); i += 1; continue
-        if re.match(r"^(\s*)([-*+]|\d+\.)\s+", line):
-            if lst is None:
-                lst = "ul" if line.lstrip()[0] in "-*+" else "ol"
-                out.append(f"<{lst}>")
-            item = re.sub(r"^\s*([-*+]|\d+\.)\s+", "", line).strip()
-            item = re.sub(r"^\[[ xX]\]\s*", lambda m: "☑ " if m.group(0).strip() in ("[x]", "[X]") else "☐ ", item)
-            out.append(f"<li>{inline(item)}</li>"); i += 1; continue
-        if lst:
-            out.append(f"</{lst}>"); lst = None
-        if line.strip() == "":
-            i += 1; continue
-        para.append(line); i += 1
-        if i == len(lines) or lines[i].strip() == "":
-            out.append(f"<p>{inline(' '.join(para))}</p>"); para = []
-    if in_code:
-        raise ValueError("unclosed code fence")
-    if lst:
-        out.append(f"</{lst}>")
-    return "\n".join(out)
-
 
 EXPORT_RE = re.compile(
     r"^export\s+(?:declare\s+)?(?:abstract\s+)?(interface|type|class|function|const|let|var|enum|namespace)\s+([A-Za-z_$][\w$]*)"
 )
 
 
-def parse_api(root: Path = ROOT):
-    """Scan packages/*/src/*.ts (non-test) for top-level exports.
+def jsdoc_summary(lines, i):
+    """First prose line of the /** ... */ block directly above lines[i], else ''."""
+    j = i - 1
+    if j < 0:
+        return ""
+    s = lines[j].strip()
+    if s.startswith("/**"):
+        # single-line block: text between /** and */
+        inner = s[3:]
+        if inner.rstrip().endswith("*/"):
+            return inner[:-2].strip()
+        return ""
+    if s.endswith("*/"):
+        k = j
+        while k >= 0 and "/**" not in lines[k]:
+            k -= 1
+        if k < 0:
+            return ""
+        # first prose line inside the block
+        for m in range(k + 1, j + 1):
+            t = lines[m].strip()
+            if t.startswith("*"):
+                t = t[1:].strip()
+            if t and not t.endswith("*/"):
+                return t
+        return ""
+    return ""
 
-    Returns [(package, rel_path, [(kind, name, first_line, jsdoc_summary)])].
-    Stdlib-only and deliberately shallow: it lists the public surface and
-    keeps the first JSDoc line as a summary; signatures stay in the source.
-    """
-    out = []
-    for pkg_dir in sorted((root / "packages").glob("*")):
-        src = pkg_dir / "src"
-        if not src.is_dir():
+
+def parse_api():
+    """{path: [(kind, name, summary), ...]} for every export in packages/*/src."""
+    out = {}
+    for f in sorted((ROOT / "packages").glob("*/src/*.ts")):
+        if f.name.endswith(".test.ts") or f.name == "raw.d.ts":
             continue
-        for f in sorted(src.glob("*.ts")):
-            if f.name.endswith(".test.ts") or f.name == "raw.d.ts":
-                continue
-            lines = f.read_text().splitlines()
-            entries = []
-            for i, line in enumerate(lines):
-                m = EXPORT_RE.match(line)
-                if m:
-                    summary = ""
-                    j = i - 1
-                    if j >= 0 and lines[j].strip().startswith("/**"):
-                        # single-line JSDoc summary directly above the export
-                        txt = re.sub(r"^/\*\*\s*|\s*\*/$", "", lines[j].strip())
-                        summary = txt.strip()
-                    entries.append((m.group(1), m.group(2),
-                                    line.strip(), summary))
-                elif line.strip().startswith("export * from"):
-                    entries.append(("re-export", line.strip(),
-                                    line.strip(), ""))
-            if entries:
-                out.append((pkg_dir.name, str(f.relative_to(root)), entries))
+        lines = f.read_text().splitlines()
+        entries = []
+        for i, line in enumerate(lines):
+            m = EXPORT_RE.match(line)
+            if m:
+                entries.append((m.group(1), m.group(2), jsdoc_summary(lines, i)))
+        out[f.relative_to(ROOT).as_posix()] = entries
     return out
 
 
-def render_api(packages) -> str:
-    total = sum(len(e) for _, _, e in packages)
-    parts = [f"<h1>API reference</h1>",
-             f"<p>Generated from <code>packages/*/src/*.ts</code> by "
-             f"<code>scripts/build-docs.py</code> in CI — {total} exports "
-             f"across {len(packages)} files. The list is the public surface "
-             f"only; full signatures and types live in the linked source.</p>"]
-    for pkg, rel, entries in packages:
-        anchor = rel.replace("/", "-").replace(".", "-")
-        parts.append(f'<h2 id="{anchor}">{html.escape(pkg)} — '
-                     f'<code>{html.escape(rel)}</code></h2>')
-        rows = []
-        for kind, name, first, summary in entries:
-            rows.append(
-                f"<tr><td><code>{html.escape(name)}</code></td>"
-                f"<td>{html.escape(kind)}</td>"
-                f"<td>{html.escape(summary)}</td></tr>")
-        parts.append("<table><thead><tr><th>Name</th><th>Kind</th>"
-                     "<th>Summary</th></tr></thead><tbody>"
-                     + "".join(rows) + "</tbody></table>")
-    return "\n".join(parts)
+def api_jsdoc_gaps():
+    return [
+        f"{path}: {kind} {name} has no JSDoc summary"
+        for path, entries in sorted(parse_api().items())
+        for kind, name, summary in entries
+        if not summary
+    ]
 
 
-def demo_card(dest: str, title: str, desc: str, issue: str) -> str:
-    return (f'<article class="card"><h3>{html.escape(title)} '
-            f'<span class="issue">{html.escape(issue)}</span></h3>'
-            f"<p>{html.escape(desc)}</p>"
-            f'<p><a href="{dest}">Open demo →</a></p></article>')
+def theme_demos(out):
+    """Copy demo sources verbatim but themed: shared docs CSS + dark default."""
+    css = (
+        "/* lumen docs theme for demo/spike pages (shared with Starlight dark default) */\n"
+        "body{font:14px/1.5 system-ui;margin:2rem;background:#0d1117;color:#e6edf3}\n"
+        "pre{background:#161b22;color:#e6edf3;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}\n"
+        "canvas{width:960px;max-width:100%;height:auto;background:#000;display:block;margin:1rem 0;touch-action:none}\n"
+        "@media (prefers-color-scheme: light){body{background:#ffffff;color:#24292f}pre{background:#f6f8fa;color:#24292f}}\n"
+    )
+    (out / "docs-theme.css").write_text(css)
+    problems = []
+    for src, dest, _title, _desc, _issue in DEMOS:
+        spath = ROOT / src
+        if not spath.exists():
+            problems.append(f"demo source missing: {src}")
+            continue
+        text = spath.read_text()
+        if "</head>" not in text:
+            problems.append(f"demo source has no </head>: {src}")
+            continue
+        depth = dest.count("/")  # parent dirs to climb from dest to site root
+        prefix = "../" * depth
+        text = text.replace("</head>", f'<link rel="stylesheet" href="{prefix}docs-theme.css"></head>', 1)
+        dpath = out / dest
+        dpath.parent.mkdir(parents=True, exist_ok=True)
+        dpath.write_text(text)
+    return problems
 
 
-def render_demos() -> str:
-    cards = "\n".join(demo_card(d, t, desc, iss)
-                      for _, d, t, desc, iss in DEMOS)
-    return (f"<h1>Demos</h1><p>Every demo below runs from this site — the "
-            f"same pages used for product verification. The M1 smoke demo "
-            f"publishes <code>window.__lumen*</code> counters and a final "
-            f"<code>DEMO_JSON</code>/<code>PERF_JSON</code> line; the M0 "
-            f"spikes publish their <code>*_JSON</code> contract the same way.</p>"
-            f'<div class="cards">{cards}</div>')
+class HrefParser(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.hrefs = []
+
+    def handle_starttag(self, tag, attrs):
+        for k, v in attrs:
+            if k == "href" and v:
+                self.hrefs.append(v)
 
 
-def homepage_hero() -> str:
-    cards = "\n".join(demo_card(d, t, desc, iss)
-                      for _, d, t, desc, iss in DEMOS)
-    return ('<section class="hero"><h1>Lumen Engine</h1>'
-            "<p>Cross-platform 3D: WebGPU primary / WebGL2 fallback, PBR "
-            "with tiered global illumination, rigid-body physics, and a "
-            "real Python interpreter for runtime scripting — one codebase "
-            "for web, desktop, and mobile.</p>"
-            '<p><a class="btn" href="demos.html">Run the demos</a> '
-            '<a class="btn" href="api.html">API reference</a> '
-            '<a class="btn" href="roadmap.html">Roadmap</a></p></section>'
-            f'<section class="cards-wrap"><h2>Live demos</h2>'
-            f'<div class="cards">{cards}</div></section><hr>')
+def resolve_href(page_path, href, out):
+    """Resolve an href against the output tree; return a Path or None if external."""
+    if href.startswith(("http://", "https://", "mailto:", "#", "data:")):
+        return None
+    target = href.split("#", 1)[0].split("?", 1)[0]
+    if not target:
+        return None
+    if target.startswith("/"):
+        # base-prefixed absolute: strip the base and root at the output dir
+        if target.startswith(BASE + "/"):
+            rel = target[len(BASE) + 1:]
+        elif target == BASE or target == BASE + "/":
+            rel = ""
+        else:
+            rel = target.lstrip("/")
+    else:
+        rel = str(Path(page_path).parent / target)
+    p = Path(os.path.normpath(rel)) if rel else Path(".")
+    candidate = out / p
+    if candidate.is_dir():
+        candidate = candidate / "index.html"
+    return candidate
 
 
-def validate_site(out: Path) -> list[str]:
-    errors = []
-    for rel, _ in NAV:
-        if not (out / f"{slug(rel)}.html").is_file():
-            errors.append(f"missing page: {slug(rel)}.html")
-    for name, _ in EXTRA_NAV:
-        if not (out / name).is_file():
-            errors.append(f"missing generated page: {name}")
-    for _, dest, *_ in DEMOS:
-        if not (out / dest).is_file():
-            errors.append(f"missing demo: {dest}")
-    index = (out / "index.html").read_text() if (out / "index.html").is_file() else ""
-    if 'href="demos/smoke/index.html"' not in index:
-        errors.append("homepage does not link the smoke demo")
-    api = (out / "api.html").read_text() if (out / "api.html").is_file() else ""
-    if "ENGINE_VERSION" not in api:
-        errors.append("api.html does not contain ENGINE_VERSION")
-    return errors
-
-
-TEMPLATE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} — Lumen Engine</title>
-<style>
-body{{font:16px/1.6 system-ui,sans-serif;max-width:880px;margin:0 auto;padding:1rem 1.5rem;background:#0d1117;color:#e6edf3}}
-nav{{display:flex;flex-wrap:wrap;gap:.5rem 1rem;border-bottom:1px solid #444;padding-bottom:.6rem}}
-nav a{{color:inherit}}pre{{background:#161b22;color:#e6edf3;padding:1rem;overflow:auto;border-radius:6px}}
-code{{background:#222;padding:.1em .3em;border-radius:3px}}pre code{{background:none;padding:0}}
-table{{border-collapse:collapse}}th,td{{border:1px solid #666;padding:.4rem .7rem;text-align:left}}
-footer{{margin-top:2rem;border-top:1px solid #444;padding-top:.8rem;color:#888;font-size:.9rem}}
-blockquote{{border-left:3px solid #888;margin-left:0;padding-left:1rem;color:#aaa}}
-.hero{{padding:2.5rem 1.5rem 2rem;background:linear-gradient(135deg,#0d1117,#1c3a5c);border-radius:12px;margin-bottom:1.5rem}}
-.hero h1{{font-size:2.6rem;margin:0 0 .5rem}}.hero p{{max-width:60ch}}
-.btn{{display:inline-block;padding:.5rem 1rem;border:1px solid #58a6ff;border-radius:8px;color:inherit;text-decoration:none;margin-right:.5rem}}
-.btn:hover{{background:#58a6ff;color:#0d1117}}
-.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:1rem;margin:1rem 0}}
-.card{{border:1px solid #444;border-radius:10px;padding:1rem;background:#161b22}}
-.card h3{{margin-top:0}}.card .issue{{color:#58a6ff;font-size:.85em}}
-.card a{{color:#58a6ff}}
-@media(prefers-color-scheme:light){{body{{background:#fff;color:#111}}nav{{border-bottom-color:#ccc}}pre{{background:#f4f4f4;color:#111}}code{{background:#eee}}th,td{{border-color:#ccc}}footer{{border-top-color:#ccc;color:#666}}blockquote{{border-left-color:#999;color:#555}}.hero{{background:linear-gradient(135deg,#f0f4f8,#cfe3f5)}}.card{{background:#f6f8fa;border-color:#ccc}}.btn{{border-color:#0969da}}.card .issue,.card a{{color:#0969da}}}}
-</style></head><body>
-<nav>{nav}</nav><main>{body}</main>
-<footer>{stamp}</footer></body></html>"""
-
-
-def stamp() -> str:
-    sha = os.environ.get("GITHUB_SHA", "")
-    if not sha:
+def validate_site(out):
+    """Every internal href resolves; every demo landed; reference covers exports."""
+    problems = []
+    for html_file in sorted(out.rglob("*.html")):
+        parser = HrefParser()
         try:
-            sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
-                                 capture_output=True, text=True).stdout.strip()
-        except Exception:
-            sha = "unknown"
-    return (f"Lumen Engine docs · commit <code>{html.escape(sha)}</code> · "
-            f"built {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} · "
-            f"run {html.escape(os.environ.get('GITHUB_RUN_ID', 'local'))}")
+            parser.feed(html_file.read_text())
+        except Exception as e:
+            problems.append(f"{html_file.relative_to(out)}: parse error {e}")
+            continue
+        for href in parser.hrefs:
+            resolved = resolve_href(html_file, href, out)
+            if resolved is not None and not resolved.exists():
+                problems.append(
+                    f"{html_file.relative_to(out)}: href {href!r} -> missing {resolved.relative_to(out)}"
+                )
+    for _src, dest, _t, _d, _i in DEMOS:
+        if not (out / dest).exists():
+            problems.append(f"demo missing from output: {dest}")
+    ref_pages = list((out / "reference").rglob("*.html")) if (out / "reference").is_dir() else []
+    if not ref_pages:
+        problems.append("no reference/ pages built")
+    else:
+        blob = "".join(p.read_text(errors="ignore") for p in ref_pages)
+        for needle in ("ENGINE_VERSION", "OrbitCamera", "PhysicsWorld", "PYTHON_MODULE"):
+            if needle not in blob:
+                problems.append(f"API reference missing export {needle}")
+    return problems
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(); ap.add_argument("--out", default=str(ROOT / "_site"))
-    ap.add_argument("--check", action="store_true")
-    args = ap.parse_args()
-    out = Path(tempfile.mkdtemp()) if args.check else Path(args.out)
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Build the lumen-engine docs site.")
+    ap.add_argument("--out", default="_site", help="output directory (default: _site)")
+    ap.add_argument("--check", action="store_true", help="build to a temp dir and validate")
+    args = ap.parse_args(argv)
+
+    if args.check:
+        # Keep the check dir on the same filesystem as apps/docs: in the
+        # docker CI job /tmp is a separate mount from the /work bind, and
+        # Astro's prerender asset rename() then fails with EXDEV.
+        out = Path(tempfile.mkdtemp(prefix="lumen-docs-", dir=ROOT))
+    else:
+        out = ROOT / args.out
+        if out.exists():
+            shutil.rmtree(out)
     out.mkdir(parents=True, exist_ok=True)
-    nav_items = NAV[:1] + EXTRA_NAV + NAV[1:]
-    nav = "".join(f'<a href="{slug(r) if r.endswith(".md") else r}">{label}</a>'
-                  for r, label in nav_items)
-    for rel, _ in NAV:
-        src = ROOT / rel
-        if not src.exists():
-            print(f"missing: {rel}", file=sys.stderr); return 1
-        body = render(src.read_text())
-        if rel == "README.md":
-            body = homepage_hero() + body
-        page = TEMPLATE.format(title=Path(rel).stem, nav=nav, body=body, stamp=stamp())
-        (out / f"{slug(rel)}.html").write_text(page)
-    # Generated pages: demo index + API reference scanned from source.
-    for name, body in (("demos.html", render_demos()),
-                       ("api.html", render_api(parse_api()))):
-        page = TEMPLATE.format(title=name[:-5].title(), nav=nav, body=body,
-                               stamp=stamp())
-        (out / name).write_text(page)
-    # Copy the demo pages verbatim into _site/demos/ so they run from the site.
-    for src_rel, dest, *_ in DEMOS:
-        src = ROOT / src_rel
-        if not src.is_file():
-            print(f"missing demo: {src_rel}", file=sys.stderr); return 1
-        target = out / dest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, target)
-    errors = validate_site(out)
-    if errors:
-        for e in errors:
-            print(f"validate: {e}", file=sys.stderr)
+
+    env = {**os.environ, "DOCS_OUT": str(out)}
+    result = subprocess.run(
+        ["pnpm", "--filter", "@lumen/docs", "build"],
+        cwd=ROOT, env=env, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        sys.stdout.write(result.stdout)
+        sys.stderr.write(result.stderr)
+        print("astro build failed", file=sys.stderr)
         return 1
-    (out / "site.json").write_text(json.dumps({
-        "commit": os.environ.get("GITHUB_SHA", "local"),
-        "ref": os.environ.get("GITHUB_REF", "local"),
-        "builtAt": datetime.now(timezone.utc).isoformat(),
-        "runId": os.environ.get("GITHUB_RUN_ID", "local"),
-    }, indent=2))
-    print(f"built {len(NAV)} pages + {len(EXTRA_NAV)} generated + "
-          f"{len(DEMOS)} demos -> {out}" + (" (check)" if args.check else ""))
+
+    problems = []
+    problems += theme_demos(out)
+    problems += validate_site(out)
+    problems += api_jsdoc_gaps()
+
+    pages = len(list(out.rglob("*.html")))
+    print(f"built {pages} pages + {len(DEMOS)} demos -> {out}" + (" (check)" if args.check else ""))
+    if problems:
+        for p in problems:
+            print(f"  ! {p}")
+        return 1
+
+    if not args.check:
+        import json
+        (out / "site.json").write_text(json.dumps({
+            "site": "https://bradylangdale.github.io/lumen-engine/",
+            "builtAt": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "pages": pages,
+        }, indent=2))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

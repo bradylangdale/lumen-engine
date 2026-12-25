@@ -32,11 +32,13 @@ import {
   validatePBRParams,
 } from "./pbr";
 
+/** Cubemap face index: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z. */
 export type CubeFace = 0 | 1 | 2 | 3 | 4 | 5;
 
 /** Face order: +X, -X, +Y, -Y, +Z, -Z. */
 export const CUBE_FACE_NAMES = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"] as const;
 
+/** Equirectangular HDR radiance source for prefiltering. */
 export interface EquirectSource {
   /** Linear-space HDR radiance, RGB interleaved. */
   data: Float32Array;
@@ -46,6 +48,7 @@ export interface EquirectSource {
   height: number;
 }
 
+/** Options for prefiltering an equirect source into a roughness mip chain. */
 export interface PrefilterOptions {
   /** Base (level 0) cubemap face resolution in pixels. Default 32. */
   baseResolution?: number;
@@ -60,6 +63,7 @@ export interface PrefilterOptions {
   maxLevels?: number;
 }
 
+/** One prefiltered mip level: cubemap faces plus the roughness it represents. */
 export interface EnvMip {
   level: number;
   /** Roughness this mip represents: 0 at level 0, 1 at the coarsest. */
@@ -70,6 +74,7 @@ export interface EnvMip {
   faces: Float32Array[];
 }
 
+/** Roughness-prefiltered environment: mip chain plus base resolution. */
 export interface PrefilteredEnv {
   mips: EnvMip[];
   baseResolution: number;

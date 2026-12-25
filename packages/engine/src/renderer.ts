@@ -46,6 +46,7 @@ import { type PBRParams, resolveColorTarget } from "./pbr";
 import type { GeometryData } from "./primitives";
 import { glslPbrFor, wgslPbrFor } from "./shaders";
 
+/** Something drawable: a scene node plus its draw data. */
 export interface Renderable {
   /** Scene-graph node owning the transform. */
   node: Node;
@@ -53,6 +54,7 @@ export interface Renderable {
   material: PBRParams;
 }
 
+/** One draw call in a pass plan. */
 export interface DrawCall {
   /** Name of the renderable's node (stable for stats/diagnostics). */
   name: string;
@@ -65,8 +67,10 @@ export interface DrawCall {
   indexCount: number;
 }
 
+/** Render pass: depth pre-pass or main. */
 export type PassKind = "depthPrepass" | "main";
 
+/** A pass: its kind plus the draw calls to execute. */
 export interface PassPlan {
   kind: PassKind;
   drawCalls: DrawCall[];
@@ -75,6 +79,7 @@ export interface PassPlan {
   triangleCount: number;
 }
 
+/** Compute entry points for building cluster assignments. */
 export interface ClusterComputePlan {
   /** Entry points to dispatch, in order, from `clusterAssignmentWgsl`. */
   entryPoints: { count: "countMain"; prefix: "prefixMain"; fill: "fillMain" };
@@ -99,6 +104,7 @@ export interface ClusterComputePlan {
   capacity: { indices: number; clusters: number };
 }
 
+/** Cluster texture dimensions and layout. */
 export interface ClusterTexturePlan {
   /** Width = clusterCount, height = maxLightsPerCluster (Forge/Bevy pattern). */
   width: number;
@@ -109,6 +115,7 @@ export interface ClusterTexturePlan {
   counts: Uint32Array;
 }
 
+/** A frame's pass plans plus cluster plans. */
 export interface FramePlan {
   /** Frame number this plan belongs to (0-based). */
   frame: number;
@@ -133,6 +140,7 @@ export interface FramePlan {
   clusterTexture?: ClusterTexturePlan;
 }
 
+/** Per-frame renderer statistics. */
 export interface RendererStats {
   frame: number;
   /** Frames per second, measured over the renderer's clock window. */
@@ -142,6 +150,7 @@ export interface RendererStats {
   culled: number;
 }
 
+/** Options for ForwardPlusRenderer (e.g. depth pre-pass override). */
 export interface RendererOptions {
   /** Override the Tier-0 default (WebGL2 / no compute → pre-pass on). */
   depthPrepass?: boolean;
@@ -172,6 +181,7 @@ function positionsToPoints(geometry: GeometryData): Vec3[] {
   return points;
 }
 
+/** Forward+ renderer: depth pre-pass, cluster lighting, tiered GI. */
 export class ForwardPlusRenderer {
   private readonly device: RenderDevice;
   private readonly entries: Entry[] = [];

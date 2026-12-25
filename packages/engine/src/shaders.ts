@@ -19,8 +19,10 @@
  * normal map. No clearcoat / transmission in M1.
  */
 
+/** Tonemap mode baked into a shader: aces, neutral, or agx. */
 export type ShaderTonemapMode = "aces" | "neutral" | "agx";
 
+/** Options for generating PBR shaders (LDR baking, tonemap). */
 export interface PBRShaderOptions {
   /** rgba8unorm fallback: bake tonemap + sRGB encode into the shader. */
   ldr: boolean;
@@ -322,4 +324,5 @@ export function glslPbrFor(opts: PBRShaderOptions = { ldr: false }): string {
 
 /** Default exports: HDR path, ACES (production defaults). */
 export const wgslPbr = wgslPbrFor({ ldr: false });
+/** Prebuilt GLSL PBR shader (HDR, no tonemap bake). */
 export const glslPbr = glslPbrFor({ ldr: false });

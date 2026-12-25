@@ -7,13 +7,17 @@
  * the same tuple type but transformed with the linear part only.
  */
 
+/** Read-only 3-component vector as a fixed [x, y, z] tuple. */
 export type Vec3 = readonly [number, number, number];
+/** Mutable 3-component vector as a fixed [x, y, z] tuple. */
 export type MutableVec3 = [number, number, number];
 /** Euler angles in radians, order (x, y, z). Applied X first, then Y, then Z. */
 export type Euler = readonly [number, number, number];
 
+/** Column-major 4x4 matrix stored as a Float32Array. */
 export type Mat4 = Float32Array;
 
+/** Return a new identity matrix. */
 export function mat4Identity(): Mat4 {
   const m = new Float32Array(16);
   m[0] = 1;
@@ -38,6 +42,7 @@ export function mat4Multiply(a: Mat4, b: Mat4): Mat4 {
   return out;
 }
 
+/** Return a translation matrix for the given offset. */
 export function mat4Translation(offset: Vec3): Mat4 {
   const m = mat4Identity();
   m[12] = offset[0];
@@ -46,6 +51,7 @@ export function mat4Translation(offset: Vec3): Mat4 {
   return m;
 }
 
+/** Return a scaling matrix for the given factors. */
 export function mat4Scale(scale: Vec3): Mat4 {
   const m = mat4Identity();
   m[0] = scale[0];
@@ -161,10 +167,12 @@ export function transformDirection(m: Mat4, d: Vec3): MutableVec3 {
   ];
 }
 
+/** Euclidean length of a vector. */
 export function vec3Length(v: Vec3): number {
   return Math.hypot(v[0], v[1], v[2]);
 }
 
+/** Return a unit-length copy of a vector. Throws on a zero vector. */
 export function vec3Normalize(v: Vec3): MutableVec3 {
   const len = vec3Length(v);
   if (len === 0) throw new Error("vec3Normalize: zero vector");

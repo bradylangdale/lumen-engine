@@ -6,6 +6,7 @@ export interface AABB {
   max: [number, number, number];
 }
 
+/** Compute the tight AABB enclosing every given point. Throws on empty input. */
 export function aabbFromPoints(points: readonly Vec3[]): AABB {
   if (points.length === 0)
     throw new Error("aabbFromPoints: need at least one point");
@@ -30,6 +31,7 @@ export function aabbFromPoints(points: readonly Vec3[]): AABB {
   return { min, max };
 }
 
+/** Centre of an AABB as a plain [x, y, z] tuple. */
 export function aabbCenter(box: AABB): [number, number, number] {
   return [
     (box.min[0] + box.max[0]) / 2,
@@ -38,6 +40,7 @@ export function aabbCenter(box: AABB): [number, number, number] {
   ];
 }
 
+/** Extents of an AABB as a plain [x, y, z] tuple. */
 export function aabbSize(box: AABB): [number, number, number] {
   return [
     box.max[0] - box.min[0],
@@ -72,6 +75,7 @@ export interface Plane {
   offset: number;
 }
 
+/** Six inward-facing planes (left, right, bottom, top, near, far) for frustum culling. */
 export interface Frustum {
   /** Six planes: left, right, bottom, top, near, far — all pointing inward. */
   planes: [Plane, Plane, Plane, Plane, Plane, Plane];
@@ -132,6 +136,7 @@ export function frustumIntersectsAABB(frustum: Frustum, box: AABB): boolean {
   return true;
 }
 
+/** True when a sphere is not fully outside any of the six frustum planes. */
 export function frustumIntersectsSphere(
   frustum: Frustum,
   center: Vec3,

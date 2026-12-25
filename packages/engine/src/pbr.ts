@@ -21,11 +21,13 @@ export function srgbToLinearChannel(c: number): number {
   return ((c + 0.055) / 1.055) ** 2.4;
 }
 
+/** Convert one linear-space channel to sRGB. */
 export function linearToSrgbChannel(c: number): number {
   if (c <= 0.0031308) return c * 12.92;
   return 1.055 * c ** (1 / 2.4) - 0.055;
 }
 
+/** Convert an sRGB Vec3 to linear space. */
 export function srgbToLinear(rgb: Vec3): Vec3 {
   return [
     srgbToLinearChannel(rgb[0]),
@@ -34,6 +36,7 @@ export function srgbToLinear(rgb: Vec3): Vec3 {
   ];
 }
 
+/** Convert a linear-space Vec3 to sRGB. */
 export function linearToSrgb(rgb: Vec3): Vec3 {
   return [
     linearToSrgbChannel(rgb[0]),
@@ -61,6 +64,7 @@ export function acesFilmChannel(x: number): number {
   return (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
 }
 
+/** ACES filmic curve applied per channel (HDR to display range). */
 export function acesFilm(rgb: Vec3): Vec3 {
   return [
     acesFilmChannel(rgb[0]),
@@ -82,6 +86,7 @@ export function neutralTonemapChannel(x: number): number {
   return 0.5 + (v - 0.5) / (1 + (v - 0.5));
 }
 
+/** Neutral tonemap applied per channel. */
 export function neutralTonemap(rgb: Vec3): Vec3 {
   return [
     neutralTonemapChannel(rgb[0]),
@@ -103,6 +108,7 @@ export function agxTonemapChannel(x: number): number {
   return t * t * (3 - 2 * t) * 1.0;
 }
 
+/** AgX tonemap applied per channel. */
 export function agxTonemap(rgb: Vec3): Vec3 {
   return [
     agxTonemapChannel(rgb[0]),
@@ -111,6 +117,7 @@ export function agxTonemap(rgb: Vec3): Vec3 {
   ];
 }
 
+/** Tonemap curve selector: aces, neutral, or agx. */
 export type TonemapMode = "aces" | "neutral" | "agx";
 
 /** ACES unless a debug flag selects Neutral/AgX. Unknown modes throw. */
@@ -127,6 +134,7 @@ export function applyTonemap(rgb: Vec3, mode: TonemapMode = "aces"): Vec3 {
   }
 }
 
+/** Physical material parameters for the PBR shading model. */
 export interface PBRParams {
   /** Linear-space base colour (already sRGB-decoded by the caller). */
   albedo: Vec3;
@@ -138,6 +146,7 @@ export interface PBRParams {
   ao?: number;
 }
 
+/** Throw when PBRParams fall outside their physical ranges. */
 export function validatePBRParams(p: PBRParams): void {
   for (const [name, v] of [
     ["metalness", p.metalness],
@@ -180,6 +189,7 @@ function ggxSmithG1(nDotX: number, alpha: number): number {
   return 1 / (nDotX + Math.sqrt(a * a * (1 - nDotX * nDotX) + nDotX * nDotX));
 }
 
+/** GGX geometric term (Smith) for direct lighting. */
 export function ggxGeometric(
   nDotV: number,
   nDotL: number,
@@ -196,6 +206,7 @@ export function schlickFresnel(f0: number, vDotH: number): number {
   return f0 + (1 - f0) * (1 - Math.max(0, Math.min(1, vDotH))) ** 5;
 }
 
+/** Dot product of two Vec3s. */
 export function dot3(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -206,6 +217,7 @@ function normalize3(v: Vec3): Vec3 {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
+/** A direct light: direction toward the source, colour, intensity. */
 export interface DirectLight {
   /** Direction *from* the surface *toward* the light source. */
   direction: Vec3;
@@ -262,8 +274,10 @@ export function directLight(
 
 type MutableVec3Out = [number, number, number];
 
+/** Colour target format: HDR float or 8-bit sRGB. */
 export type ColorTargetFormat = "rgba16float" | "rgba8unorm";
 
+/** Chosen colour target format plus whether tonemap is baked in. */
 export interface ColorTargetDecision {
   format: ColorTargetFormat;
   /** HDR float target: shader outputs linear HDR, tonemap at display. */
