@@ -330,8 +330,8 @@ else {
     const h = Math.max(1, Math.floor((canvasEl.clientHeight || 540) * dpr));
     if (canvasEl.width !== w || canvasEl.height !== h) {
       canvasEl.width = w; canvasEl.height = h;
-      gl.viewport(0, 0, w, h);
     }
+    gl.viewport(0, 0, w, h); // always: frame() calls this after the 1024 shadow pass
   }
   fitCanvas();
   addEventListener('resize', fitCanvas);
