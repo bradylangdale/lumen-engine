@@ -4,7 +4,7 @@
 //    __lumenFrame >= min-frames, then readPixels pixelCheck in-page
 //    (preserveDrawingBuffer:true on the canvas) — count non-clear-colour
 //    pixels and distinct colours; a single triangle / blank frame fails.
-//    __lumen must publish drawCalls===2, triangles===14, ok===true
+//    __lumen must publish drawCalls===3, triangles===16, ok===true
 //    (ok present since #87; the getError drain is the page's own).
 //  WebGPU lane: load demo.html on the chosen WebGPU profile and call
 //    window.__lumenWebGPUProbe() — requestAdapter retry, adapter.info +
@@ -57,8 +57,8 @@ async function webgl2Lane() {
     record.lanes.webgl2 = { lumen, pixelCheck };
     if (!lumen || lumen.frame < minFrames) fail(`webgl2: frame=${lumen?.frame} < min ${minFrames}`);
     if (!(lumen?.fps > 0)) fail(`webgl2: fps=${lumen?.fps} not >0`);
-    if (lumen?.drawCalls !== 2) fail(`webgl2: drawCalls=${lumen?.drawCalls} != 2`);
-    if (lumen?.triangles !== 14) fail(`webgl2: triangles=${lumen?.triangles} != 14`);
+    if (lumen?.drawCalls !== 3) fail(`webgl2: drawCalls=${lumen?.drawCalls} != 3`);
+    if (lumen?.triangles !== 16) fail(`webgl2: triangles=${lumen?.triangles} != 16`);
     if (lumen?.ok !== true) fail(`webgl2: ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
     if (pixelCheck?.error) fail(`webgl2: readPixels ${pixelCheck.error}`);
     else if (pixelCheck.nonClearPixels < 100) fail(`webgl2: only ${pixelCheck.nonClearPixels} non-clear pixels — blank/one-triangle frame`);
