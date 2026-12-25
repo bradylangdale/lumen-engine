@@ -1,12 +1,19 @@
 <!doctype html>
-<!-- M1-8 smoke demo (#46): one PBR box + one glTF quad, orbit camera,
-     forward+ plan (depth pre-pass on Tier 0), ACES LDR output,
-     8 clustered point lights (#44/#61, same ring as clusterDemoLights())
-     and a uniform HDR env term (#42 smokeEnvSource, radiance 1.0).
-     Headless CI check lives in packages/engine/src/smoke-demo.test.ts;
-     this page is the visual proof. Machine-readable result every frame:
-     window.__lumen / __lumenFps / __lumenDrawCalls / __lumenFrame /
-     __lumenTriangles (debug contract, cf. ForwardPlusRenderer), plus
+<!-- M1-8 smoke demo (#46): one PBR box (orange metal) + one glTF quad
+     (teal dielectric) on a ground plane, orbit camera, forward+ plan
+     (depth pre-pass on Tier 0), ACES LDR output, 8 clustered point
+     lights (#44/#61, ring repositioned within radius 2.5 of the
+     geometry — the engine helper's z=-5..-8 ring never reached the
+     scene from this camera, so only the flat env term showed),
+     a uniform HDR env term (#42 smokeEnvSource, radiance 1.0), and a
+     key directional light with a 1024 shadow map so the box/quad cast
+     visible shadows on the ground. Headless CI check lives in
+     packages/engine/src/smoke-demo.test.ts; this page is the visual
+     proof. Machine-readable result every frame: window.__lumen /
+     __lumenFps / __lumenDrawCalls / __lumenFrame / __lumenTriangles
+     (debug contract, cf. ForwardPlusRenderer: main-pass drawCalls=3,
+     triangles=16 — box 12 + quad 2 + ground 2; the shadow pass draws
+     box+quad again for depth only and is not counted), plus
      window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
      at frame 30. Counters are counted, not literals (#87): drawMesh()
      increments per-frame main-pass drawCalls/triangles (index count / 3,
@@ -19,10 +26,14 @@
 <style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
-<p>Primitive PBR box + glTF quad (fixture geometry), forward+ with depth
-pre-pass on Tier 0 (WebGL2), ACES tonemap baked into the fragment shader,
-8 clustered point lights (#44/#61) and a uniform HDR env term (#42).
-Drag to orbit, wheel to dolly, arrow keys orbit. HUD shows draw calls / fps.</p>
+<p>The <b>PBR box</b> (orange, metalness 0.9) sits at the origin; the
+<b>glTF quad</b> (teal dielectric, metalness 0) is the fixture plane at
+x&nbsp;=&nbsp;1.6. Both sit on a ground plane lit by the same 8 clustered
+point lights (#44/#61) plus a key directional light whose shadow map
+casts their shadows on the ground. Forward+ with depth pre-pass on
+Tier 0 (WebGL2), ACES tonemap baked into the fragment shader, HDR
+env term (#42). Drag to orbit, wheel to dolly, arrow keys orbit. HUD
+shows draw calls / fps.</p>
 <canvas id="gl" width="960" height="540"></canvas>
 <button id="tier1">WebGPU (Tier 1) available?</button>
 <button id="reset">Reset camera</button>
@@ -53,11 +64,25 @@ function boxGeometry(hx, hy, hz) {
   return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
 }
 // glTF fixture quad (pbr-quad.gltf): two triangles facing +Z.
+// Interleaved position+normal per vertex (stride 24, normal at offset 12) —
+// same layout as boxGeometry()/drawMesh(). A positions-then-normals packing
+// decoded v1/v2/v3 as (1,1,0)/(0,0,1)/(0,0,1): one degenerate triangle and
+// a diagonal sliver instead of the quad (PR #85 head 7fcbab8 bug).
 const quadPositions = new Float32Array([
-  -1,-1,0,  1,-1,0,  1,1,0,  -1,1,0,
-  0,0,1,    0,0,1,   0,0,1,   0,0,1,
+  -1,-1,0,  0,0,1,   1,-1,0,  0,0,1,   1,1,0,  0,0,1,   -1,1,0,  0,0,1,
 ]);
 const quadIndices = new Uint32Array([0,1,2, 0,2,3]);
+
+// Ground plane (XZ quad at y=-1.2, normal +Y) receiving the key light's
+// shadow; half-extent 6 covers the orbit view from distance 5. Same
+// interleaved layout as the quad/box — the packed form decoded v1/v2/v3
+// as (6,-1.2,6)/(0,1,0)/(0,1,0): a giant slanted triangle from the ground
+// corners to (0,1,0) that covered the quad and box. Indices wind CCW
+// from above (+Y front face).
+const groundPositions = new Float32Array([
+  -6,-1.2,-6,  0,1,0,   6,-1.2,-6,  0,1,0,   6,-1.2,6,  0,1,0,   -6,-1.2,6,  0,1,0,
+]);
+const groundIndices = new Uint32Array([0,2,1, 0,3,2]);
 
 // ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
 const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
@@ -168,6 +193,9 @@ else {
     uniform float lightRadius;
     // #42 smokeEnvSource(): uniform HDR env, radiance 1.0.
     uniform vec3 envRadiance;
+    // Key directional light (position -> scene) + shadow map.
+    uniform vec3 keyLightPos; uniform vec3 keyLightColor;
+    uniform sampler2D shadowMap; uniform mat4 shadowVP;
     vec3 aces(vec3 c){ vec3 x = max(c, vec3(0.0));
       return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
     vec3 srgb(vec3 c){ return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4))-0.055,
@@ -188,6 +216,27 @@ else {
           radiance += diffuse + lightColor[i] * spec * atten;
         }
       }
+      // Key directional light, dimmed where the shadow map occludes it
+      // (PCF 2x2, depth bias). The ground plane is the main receiver.
+      vec4 sClip = shadowVP * vec4(vWorld, 1.0);
+      vec2 suv = sClip.xy * 0.5 + 0.5;
+      float shadow = 1.0;
+      if (all(lessThan(abs(sClip.xy), vec2(1.0))) && all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0)))) {
+        float texel = 1.0 / 1024.0;
+        float d = sClip.z * 0.5 + 0.5 + 0.003; // +bias: nearer than stored = lit
+        float lit = 0.0;
+        lit += step(texture2D(shadowMap, suv + vec2(-texel, -texel)).r, d);
+        lit += step(texture2D(shadowMap, suv + vec2(texel, -texel)).r, d);
+        lit += step(texture2D(shadowMap, suv + vec2(-texel, texel)).r, d);
+        lit += step(texture2D(shadowMap, suv + vec2(texel, texel)).r, d);
+        shadow = lit * 0.25;
+      }
+      vec3 keyDir = normalize(keyLightPos - vWorld);
+      float keyNdl = max(dot(n, keyDir), 0.0);
+      vec3 keyDiffuse = baseColor * keyLightColor * keyNdl * shadow;
+      vec3 kh = normalize(keyDir + vec3(0.0, 0.0, -1.0));
+      float keySpec = pow(max(dot(n, kh), 0.0), mix(32.0, 4.0, roughness)) * metalness;
+      radiance += keyDiffuse + keyLightColor * keySpec * shadow;
       // Env term (metal vs dielectric, cf. environmentRadiance): F0 mixes
       // dielectric 0.04 -> albedo for metal; diffuse scaled by (1-metalness).
       vec3 f0 = mix(vec3(0.04), baseColor, metalness);
@@ -217,11 +266,16 @@ else {
   const uViewProj = loc('viewProj'), uModel = loc('model'),
         uBase = loc('baseColor'), uMetal = loc('metalness'),
         uRough = loc('roughness'), uLightRadius = loc('lightRadius'),
-        uEnv = loc('envRadiance');
-  // #44/#61 clusterDemoLights() ring: 8 point lights, radius 2.5.
+        uEnv = loc('envRadiance'),
+        uKeyPos = loc('keyLightPos'), uKeyColor = loc('keyLightColor'),
+        uShadowVP = loc('shadowVP');
+  gl.uniform1i(loc('shadowMap'), 0); // texture unit 0, bound per frame
+  // #44/#61 clusterDemoLights() ring, repositioned within radius 2.5 of
+  // the geometry (the helper's z=-5..-8 ring is 5+ away from every
+  // surface from this camera, so no point light ever contributed).
   const CLUSTER_LIGHTS = [
-    [-1.5, 1.0, -5], [1.5, 1.0, -5], [-1.5, -1.0, -5], [1.5, -1.0, -5],
-    [0, 2.0, -8], [0, -2.0, -8], [-2.5, 0, -8], [2.5, 0, -8],
+    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [2.6, -1.2, 1.8],
+    [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.2, 0, 0.5], [2.8, 0, 0.5],
   ];
   const uLightPos = [], uLightColor = [];
   for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
@@ -235,6 +289,41 @@ else {
   }
   gl.uniform1f(uLightRadius, 2.5);
   gl.uniform3f(uEnv, 1.0, 1.0, 1.0); // #42 uniform env, radiance 1.0
+  const KEY_LIGHT_POS = [4, 6, 4]; // directional key, casts the shadow map
+  gl.uniform3f(uKeyPos, ...KEY_LIGHT_POS);
+  gl.uniform3f(uKeyColor, 2.0, 1.7, 1.3);
+
+  // ---- shadow map: 1024 depth texture + FBO, depth-only program ----
+  const shadowTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, 1024, 1024, 0,
+    gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const shadowFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const depthProg = gl.createProgram();
+  gl.attachShader(depthProg, shader(gl.VERTEX_SHADER,
+    `attribute vec3 position; uniform mat4 shadowVP; uniform mat4 model;
+     void main(){ gl_Position = shadowVP * model * vec4(position, 1.0); }`));
+  gl.attachShader(depthProg, shader(gl.FRAGMENT_SHADER, `void main(){}`));
+  gl.linkProgram(depthProg);
+  const dShadowVP = gl.getUniformLocation(depthProg, 'shadowVP');
+  const dModel = gl.getUniformLocation(depthProg, 'model');
+  // Orthographic shadow camera: eye at KEY_LIGHT_POS looking at origin,
+  // box half-extent 0.5 + quad at x=1.6 (half 1) + ground y=-1.2.
+  function ortho(left, right, bottom, top, near, far) {
+    const m = new Float32Array(16);
+    m[0] = 2/(right-left); m[5] = 2/(top-bottom); m[10] = -2/(far-near);
+    m[12] = -(right+left)/(right-left); m[13] = -(top+bottom)/(top-bottom);
+    m[14] = -(far+near)/(far-near); m[15] = 1; return m;
+  }
+  const shadowVP = multiply(ortho(-5, 5, -5, 5, 0.1, 30),
+    lookAt(KEY_LIGHT_POS, [0, 0, 0], [0, 1, 0]));
 
   function makeBuffers(positions, indices) {
     const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
@@ -247,8 +336,9 @@ else {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
     box = makeBuffers(boxGeo.positions, boxGeo.indices);
     quad = makeBuffers(quadPositions, quadIndices);
+    ground = makeBuffers(groundPositions, groundIndices);
   }
-  let box, quad;
+  let box, quad, ground;
   initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
@@ -274,6 +364,22 @@ else {
     frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
+  function translation(offset) {
+    const model = new Float32Array(16); model[15] = 1;
+    model[0]=model[5]=model[10]=1;
+    model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
+    return model;
+  }
+  function drawShadowMesh(mesh, offset) {
+    const dPos = gl.getAttribLocation(depthProg, 'position');
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+    gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(dPos);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    gl.uniformMatrix4fv(dModel, false, translation(offset));
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+  }
+
   gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
   let frames = 0, lastT = performance.now(), fps = 0, contextLost = false;
   function frame() {
@@ -284,10 +390,25 @@ else {
     const viewProj = multiply(perspective(Math.PI/3, 960/540, 0.1, 1000),
                               lookAt(cameraPosition(), cam.target, [0,1,0]));
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
-    frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count
+    // Shadow pass: box + quad into the depth texture from the key light.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
+    gl.viewport(0, 0, 1024, 1024);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(depthProg);
+    gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
+    drawShadowMesh(box, [0,0,0]);
+    drawShadowMesh(quad, [1.6,0,0]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, 960, 540);
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, shadowTex);
+    gl.uniformMatrix4fv(uShadowVP, false, shadowVP);
+    frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count; shadow pass excluded
     gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    drawMesh(box, [0,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.4 });
-    drawMesh(quad, [1.6,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.3 });
+    drawMesh(box, [0,0,0], { baseColor: [0.9,0.45,0.1], metalness: 0.9, roughness: 0.4 });
+    drawMesh(quad, [1.6,0,0], { baseColor: [0.1,0.55,0.5], metalness: 0.0, roughness: 0.5 });
+    drawMesh(ground, [0,0,0], { baseColor: [0.25,0.28,0.22], metalness: 0.0, roughness: 0.95 });
     // Drain queued GL errors: a half-drawn frame must fail the contract.
     let glError = gl.NO_ERROR, nextError;
     while ((nextError = gl.getError()) !== gl.NO_ERROR) {
@@ -299,7 +420,7 @@ else {
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
-      frame: frames, triangles: frameTriangles, ok,
+      frame: frames, triangles: frameTriangles, ok, shadow: true,
       error: ok ? null : 'GL error 0x' + glError.toString(16) };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = frameDrawCalls;
