@@ -60,7 +60,7 @@ runtime dependency), SCOPE perf budget above.
 | #45 M1-7 orbit camera + unified input | Pointer Events, damping, touch pinch | p1 | #39 only | Done (#58) |
 | #46 M1-8 smoke demo + CI | The M1 gate: one page proving the exit criterion | p0 | #39–#45 | **In Progress** (browser demo page merged #67; manual desktop Chrome + iPhone verification + perf note remain) |
 | #61 WebGPU cluster fill pass + >1-cluster demo scene | Follow-up from reviewer verdict on PR #60 (count-only WebGPU path) | p1 | PR #60 | Done (closed on #60/#64 merge) |
-| #51 / #57 device / emulator testing | Real devices backlogged; nightly Android emulator availability | p2 | #46 sign-off | #51 Backlog; #57 Done (PR #69 merged, live runs green 51698264128 / 51700704055) |
+| #51 / #57 device / emulator testing | Real devices backlogged; nightly Android emulator availability | p2 | #46 sign-off | #51 Done (decision recorded 2026-12-24; #46 acceptance updated to iPhone smoke + emulator availability); #57 Done (PR #69 merged, live runs green 51698264128 / 51700704055) |
 
 Sequence (executed): #39 → #41/#45 in parallel, #40 after #39,
 #43 after #39+#41, #44 after #43, #42 after #41, #46 last.
@@ -90,8 +90,9 @@ docs-only milestones don't exist).
    reactivecircus/android-emulator-runner) is availability-only;
    real-device cloud (BrowserStack / Sauce Labs / Firebase Test
    Lab) exists but is pay/credentials — revisit only if a gate
-   needs automating. #47 closed on this decision; #51 stays
-   Backlog, p2.
+   needs automating. #47 closed on this decision; #51 Done on the
+   same decision, and #46 acceptance now reads iPhone smoke +
+   Android emulator availability (no real Android for M1-8 sign-off).
 
 ## Nice-to-haves (separate, not folded into M1)
 
