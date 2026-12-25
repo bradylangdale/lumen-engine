@@ -26,7 +26,7 @@
 // `npm install --no-save --no-package-lock puppeteer-core`; CHROME_PATH
 // overrides the executable (default google-chrome-stable).
 import puppeteer from 'puppeteer-core';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const args = process.argv.slice(2);
@@ -54,8 +54,19 @@ const PAGES = {
 
 mkdirSync(shotDir, { recursive: true });
 
+const chromeCandidates = [
+  process.env.CHROME_PATH, 'google-chrome-stable', 'google-chrome',
+  'chromium-browser', 'chromium',
+  '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome',
+  '/usr/bin/chromium-browser', '/usr/bin/chromium',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+].filter(Boolean);
+const executablePath = chromeCandidates.find((p) => existsSync(p))
+  || chromeCandidates.find((p) => !p.includes('/') && !p.includes('\\'))
+  || chromeCandidates[0];
+
 const browser = await puppeteer.launch({
-  executablePath: process.env.CHROME_PATH || 'google-chrome-stable',
+  executablePath,
   headless: true,
   args: ['--no-sandbox', '--disable-gpu', '--use-angle=swiftshader',
          '--enable-unsafe-swiftshader', '--enable-unsafe-webgpu',
