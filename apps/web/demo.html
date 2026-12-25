@@ -402,16 +402,17 @@ else {
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
     if (frames === 1) {
       // Pixel proof (#82): preserveDrawingBuffer:true, so readPixels
-      // after the draw still sees the frame. Centre (480,270) must be
-      // the lit box (red/orange-dominant), corner (10,10, from
-      // bottom-left origin) the dark-blue clear - not a blank canvas.
+      // In the #85 scene the warm box occupies page-y 0-125 (x 457-567)
+      // and the ground starts at page-y ~321, so the old (480,270)/
+      // (10,10) GL samples both hit the ground. Centre GL (512,477) =
+      // box interior; corner GL (10,530) = top-left clear colour.
       try {
         const read = (x, y) => { const b = new Uint8Array(4);
           gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b]; };
-        const centre = read(480, 270), corner = read(10, 10);
+        const centre = read(512, 477), corner = read(10, 530);
         result.pixelCheck = { centre, corner,
-          ok: centre[0] > 60 && centre[0] > centre[1] && centre[0] > centre[2] &&
-              corner[0] < 60 && corner[1] < 80 && corner[2] > 10 };
+          ok: centre[0] > 180 && centre[0] > centre[1] && centre[0] > centre[2] &&
+              corner[0] < 40 && corner[1] < 50 && corner[2] < 80 };
         window.__lumenPixelCheck = result.pixelCheck;
       } catch (e) { result.pixelCheck = { error: String(e) }; }
     }
