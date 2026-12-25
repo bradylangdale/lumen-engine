@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  launchOptions, summarizeAdapter, classifyAdapterNull, isSoftwareAdapter,
-  PROFILES,
-} from './harness.mjs';
+import { launchOptions, resolveExecutable, summarizeAdapter, classifyAdapterNull, isSoftwareAdapter,
+  PROFILES } from './harness.mjs';
 
 test('launchOptions: webgl2 keeps SwiftShader, no ignoreDefaultArgs', () => {
   const o = launchOptions('webgl2');
@@ -26,12 +24,21 @@ test('launchOptions: webgpu preset uses swiftshader adapter, no vulkan angle', (
   assert.ok(!o.args.includes('--use-angle=vulkan'));
 });
 
-test('launchOptions: unknown profile throws; CHROME_PATH honoured', () => {
+test('launchOptions: unknown profile throws', () => {
   assert.throws(() => launchOptions('bogus'), /unknown launch profile/);
+});
+
+test('resolveExecutable: explicit path and CHROME_PATH win, bare name falls back to /usr/bin', () => {
+  assert.equal(resolveExecutable('/opt/chrome'), '/opt/chrome');
   const prev = process.env.CHROME_PATH;
   process.env.CHROME_PATH = '/usr/bin/chromium';
-  try { assert.equal(launchOptions('webgl2').executablePath, '/usr/bin/chromium'); }
+  try { assert.equal(resolveExecutable(), '/usr/bin/chromium'); }
   finally { if (prev === undefined) delete process.env.CHROME_PATH; else process.env.CHROME_PATH = prev; }
+  // Windows host: no /usr/bin chrome, bare name kept (CHROME_PATH set by caller).
+  const had = process.env.CHROME_PATH;
+  delete process.env.CHROME_PATH;
+  try { assert.equal(resolveExecutable(), 'google-chrome-stable'); }
+  finally { if (had !== undefined) process.env.CHROME_PATH = had; }
 });
 
 test('summarizeAdapter: info + fallback + preference recorded', () => {

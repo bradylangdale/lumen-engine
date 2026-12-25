@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { existsSync } from 'node:fs';
+
 // Launch-profile harness (#93): one launch function for the WebGL2 and
 // WebGPU lanes, flag sets as constants. All lanes drive the same
 // puppeteer-core driver over the runner's preinstalled Chrome
@@ -71,11 +73,23 @@ export const PROFILES = {
   },
 };
 
+export function resolveExecutable(executablePath) {
+  if (executablePath) return executablePath;
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  // Puppeteer checks executablePath with existsSync — a bare
+  // `google-chrome-stable` resolves relative to cwd and is never found,
+  // even when /usr/bin/google-chrome-stable is in PATH.
+  for (const candidate of ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome']) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'google-chrome-stable';
+}
+
 export function launchOptions(profile, executablePath) {
   const p = PROFILES[profile];
   if (!p) throw new Error(`unknown launch profile: ${profile}`);
   return {
-    executablePath: executablePath || process.env.CHROME_PATH || 'google-chrome-stable',
+    executablePath: resolveExecutable(executablePath),
     headless: true,
     args: [...p.args],
     ignoreDefaultArgs: [...p.ignoreDefaultArgs],
