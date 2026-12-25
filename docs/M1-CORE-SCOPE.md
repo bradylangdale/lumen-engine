@@ -119,5 +119,10 @@ do not pull them forward.
 2. Perf budget device: which mid-range Android model is the M1
    reference for the ≥30 fps @720p gate? SCOPE leaves test devices
    TBD; the cluster budget and env resolution depend on it.
+   **Answered by #51 (2026-12-24): no real Android for M1 — iPhone
+   smoke is the human perf gate, Android emulator (#57 nightly) is
+   availability-only, real devices backlogged. #46 acceptance updated
+   accordingly; numbers are labelled iPhone, not a mid-range
+   Android proof.**
 3. Demo asset: one glTF primitive box scene only, or a second
    textured glTF model to prove the importer beyond primitives?
