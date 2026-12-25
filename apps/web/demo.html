@@ -22,8 +22,8 @@
      (2 calls / 14 triangles); PR #85 adds the ground (3 calls / 16).
      Any count change after this is a deliberate, reviewed mesh change.
      A GL error after the main pass publishes __lumen.ok === false. -->
-<html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
-<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lumen M1 — smoke demo (#46)</title>
+<style>body{font:14px/1.5 system-ui;margin:1rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:min(960px,100%);height:auto;aspect-ratio:16/9;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
 <p>The <b>PBR box</b> (orange, metalness 0.9) sits at the origin; the
@@ -384,14 +384,36 @@ else {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
   }
 
-  gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
+  // Responsive drawing buffer (#100): size to the CSS layout box (CSS caps
+  // at 960px wide / 16:9 on phones, viewport meta makes the layout
+  // viewport the device width) times DPR (capped 2), and drive
+  // gl.viewport + perspective aspect from the real buffer, never a
+  // hard-coded 960x540. Without this, the box (centred at layout
+  // x=480 of a 960px canvas) sat past the fold on a 390px iPhone while
+  // only the quad's sliver showed — the phone pixel lane read the same
+  // 960x540 buffer as desktop and proved nothing about the phone view.
+  // Fall back to 960x540 if layout is not ready yet.
+  const canvasEl = document.querySelector('#gl');
+  function fitCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor((canvasEl.clientWidth || 960) * dpr));
+    const h = Math.max(1, Math.floor((canvasEl.clientHeight || 540) * dpr));
+    if (canvasEl.width !== w || canvasEl.height !== h) {
+      canvasEl.width = w; canvasEl.height = h;
+    }
+    gl.viewport(0, 0, w, h); // always: frame() calls this after the 1024 shadow pass
+  }
+  fitCanvas();
+  addEventListener('resize', fitCanvas);
+
+  gl.enable(gl.DEPTH_TEST);
   let frames = 0, lastT = performance.now(), fps = 0, contextLost = false;
   function frame() {
     if (contextLost) return; // halted on webglcontextlost; restored restarts
     const now = performance.now();
     if (frames > 0 && now > lastT) fps = 1000 / (now - lastT);
     lastT = now; frames++;
-    const viewProj = multiply(perspective(Math.PI/3, 960/540, 0.1, 1000),
+    const viewProj = multiply(perspective(Math.PI/3, canvasEl.width / canvasEl.height, 0.1, 1000),
                               lookAt(cameraPosition(), cam.target, [0,1,0]));
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
     // Shadow pass: box + quad into the depth texture from the key light.
@@ -403,7 +425,7 @@ else {
     drawShadowMesh(box, [0,0,0]);
     drawShadowMesh(quad, [1.6,0,0]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, 960, 540);
+    fitCanvas();
     gl.useProgram(prog);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, shadowTex);
@@ -464,7 +486,7 @@ else {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     contextLost = false; initMeshes();
-    gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
+    gl.enable(gl.DEPTH_TEST); fitCanvas();
     log('WEBGLCONTEXTRESTORED — meshes re-initialised');
     requestAnimationFrame(frame);
   });

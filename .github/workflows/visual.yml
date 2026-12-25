@@ -1,0 +1,54 @@
+name: Visual gate
+# #89: golden screenshot diff for visual-change PRs. Runs on
+# pull_request (not nightly-only) whenever demo.html, engine rendering,
+# or the M0 spike changes; uploads actual/expected/diff PNGs as
+# artifacts AND posts one PR comment with the actual screenshot, the
+# diff image, diff ratio vs threshold, and the __lumen counters.
+# Screenshots never get committed by the workflow — goldens live in
+# tests/visual/golden/ and are regenerated only via a reviewed
+# --update-golden run.
+on:
+  pull_request:
+    paths:
+      - 'apps/web/demo.html'
+      - 'packages/engine/src/**'
+      - 'spikes/m0/**'
+      - 'scripts/visual-check.mjs'
+      - 'scripts/post-visual-report.py'
+      - '.github/workflows/visual.yml'
+  workflow_dispatch:
+
+jobs:
+  visual-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      pull-requests: write
+      contents: write # release-asset upload for screenshots (post-visual-report.py)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install capture deps (no repo dependency)
+        run: npm install --no-save --no-package-lock puppeteer-core pixelmatch pngjs
+      - name: Visual gate (desktop 960x540 + phone 390x844 DPR 2)
+        id: visual
+        run: node scripts/visual-check.mjs --out visual-check.json --out-dir visual-check
+      - name: Upload visual artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-gate
+          path: |
+            visual-check.json
+            visual-check/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Post visual report to PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python3 scripts/post-visual-report.py --record visual-check.json --out-dir visual-check
