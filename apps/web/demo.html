@@ -61,7 +61,9 @@ function boxGeometry(hx, hy, hz) {
     for (const c of corners) { pos.push(...c, ...n); }
     idx.push(base, base+1, base+2, base, base+2, base+3);
   }
-  return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
+  // Uint16 indices: every geometry here maxes at index 23, and UNSIGNED_SHORT
+  // index buffers avoid any WebKit/ANGLE-Metal UNSIGNED_INT index quirk.
+  return { positions: new Float32Array(pos), indices: new Uint16Array(idx) };
 }
 // glTF fixture quad (pbr-quad.gltf): two triangles facing +Z.
 // Interleaved position+normal per vertex (stride 24, normal at offset 12) —
@@ -71,7 +73,7 @@ function boxGeometry(hx, hy, hz) {
 const quadPositions = new Float32Array([
   -1,-1,0,  0,0,1,   1,-1,0,  0,0,1,   1,1,0,  0,0,1,   -1,1,0,  0,0,1,
 ]);
-const quadIndices = new Uint32Array([0,1,2, 0,2,3]);
+const quadIndices = new Uint16Array([0,1,2, 0,2,3]);
 
 // Ground plane (XZ quad at y=-1.2, normal +Y) receiving the key light's
 // shadow; half-extent 6 covers the orbit view from distance 5. Same
@@ -82,7 +84,7 @@ const quadIndices = new Uint32Array([0,1,2, 0,2,3]);
 const groundPositions = new Float32Array([
   -6,-1.2,-6,  0,1,0,   6,-1.2,-6,  0,1,0,   6,-1.2,6,  0,1,0,   -6,-1.2,6,  0,1,0,
 ]);
-const groundIndices = new Uint32Array([0,2,1, 0,3,2]);
+const groundIndices = new Uint16Array([0,2,1, 0,3,2]);
 
 // ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
 const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
@@ -298,10 +300,15 @@ else {
   gl.uniform3f(uKeyColor, 2.0, 1.7, 1.3);
 
   // ---- shadow map: 1024 depth texture + FBO, depth-only program ----
+  // DEPTH_COMPONENT16 + UNSIGNED_SHORT, not 24: WebKit/ANGLE-Metal on iOS
+  // reported INVALID_OPERATION (0x502) with the 24-bit depth texture
+  // (Brady's iPhone run, PR #111); 16-bit depth still resolves the 1024
+  // shadow map at bias 0.003 and matches WebKit's own default-framebuffer
+  // preference when OES_depth24 is absent.
   const shadowTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1024, 1024, 0,
-    gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT16, 1024, 1024, 0,
+    gl.DEPTH_COMPONENT, gl.UNSIGNED_SHORT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -364,7 +371,7 @@ else {
     gl.uniformMatrix4fv(uModel, false, model);
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
     frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
@@ -381,7 +388,7 @@ else {
     gl.enableVertexAttribArray(dPos);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     gl.uniformMatrix4fv(dModel, false, translation(offset));
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
   // Responsive drawing buffer (#100): size to the CSS layout box (CSS caps
@@ -416,6 +423,16 @@ else {
     const viewProj = multiply(perspective(Math.PI/3, canvasEl.width / canvasEl.height, 0.1, 1000),
                               lookAt(cameraPosition(), cam.target, [0,1,0]));
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
+    // First-error attribution: drain getError() after each pass/draw so a
+    // real-device 0x502 names its phase (shadow/box/quad/ground) instead of
+    // only surfacing as a bare hex at frame end.
+    let firstErr = null;
+    const drain = (phase) => {
+      let e;
+      while ((e = gl.getError()) !== gl.NO_ERROR) {
+        if (!firstErr) firstErr = { code: e, phase };
+      }
+    };
     // Shadow pass: box + quad into the depth texture from the key light.
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
     gl.viewport(0, 0, 1024, 1024);
@@ -424,6 +441,7 @@ else {
     gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
     drawShadowMesh(box, [0,0,0]);
     drawShadowMesh(quad, [1.6,0,0]);
+    drain('shadow');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     fitCanvas();
     gl.useProgram(prog);
@@ -433,28 +451,27 @@ else {
     frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count; shadow pass excluded
     gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     drawMesh(box, [0,0,0], { baseColor: [0.9,0.45,0.1], metalness: 0.9, roughness: 0.4 });
+    drain('box');
     drawMesh(quad, [1.6,0,0], { baseColor: [0.1,0.55,0.5], metalness: 0.0, roughness: 0.5 });
+    drain('quad');
     // Negative-control hook for scripts/integration-check.mjs: ?drop=ground
     // skips the ground draw only; default path (no query) is unchanged.
     if (new URLSearchParams(location.search).get('drop') !== 'ground') {
       drawMesh(ground, [0,0,0], { baseColor: [0.25,0.28,0.22], metalness: 0.0, roughness: 0.95 });
+      drain('ground');
     }
-    // Drain queued GL errors: a half-drawn frame must fail the contract.
-    let glError = gl.NO_ERROR, nextError;
-    while ((nextError = gl.getError()) !== gl.NO_ERROR) {
-      if (glError === gl.NO_ERROR) glError = nextError;
-    }
-    const ok = glError === gl.NO_ERROR;
+    // First-error attribution above: a half-drawn frame must fail the contract.
+    const ok = !firstErr;
     result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
     // Mirror window.__lumen.error so the frame-30 DEMO_JSON paste carries the
-    // GL error hex instead of a bare ok:false (#100 real-device leg).
-    result.error = ok ? null : 'GL error 0x' + glError.toString(16);
+    // GL error hex + phase instead of a bare ok:false (#100 real-device leg).
+    result.error = ok ? null : 'GL error 0x' + firstErr.code.toString(16) + ' (' + firstErr.phase + ')';
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
       frame: frames, triangles: frameTriangles, ok, shadow: true,
-      error: ok ? null : 'GL error 0x' + glError.toString(16) };
+      error: ok ? null : 'GL error 0x' + firstErr.code.toString(16) + ' (' + firstErr.phase + ')' };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
