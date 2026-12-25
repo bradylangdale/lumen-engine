@@ -24,6 +24,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: dev
 
       # KVM device permissions (reactivecircus/android-emulator-runner
       # docs): MODE 0666 + static_node makes /dev/kvm accessible to
@@ -118,6 +120,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh label create nightly --color "d73a49" --description "Android nightly" || true
+          gh label create priority:p1 --color "fb8c00" --description "High priority" || true
           title="[nightly] Android emulator failure"
           existing=$(gh issue list --label nightly --state open --search "$title" --json number --jq '.[0].number // empty')
           body="Nightly Android emulator run failed (run ${{ github.run_id }}, ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
@@ -130,5 +133,5 @@ jobs:
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body "$body"
           else
-            gh issue create --title "$title" --label nightly --body "$body"
+            gh issue create --title "$title" --label "nightly,priority:p1" --body "$body"
           fi
