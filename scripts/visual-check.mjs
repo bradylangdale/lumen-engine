@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 // Visual gate (#89): capture apps/web/demo.html headlessly (SwiftShader)
-// at desktop 960x540 (canvas element) and phone-emulated 390x844 DPR 2
-// (full page), after __lumenFrame >= 30, and diff each capture against a
+// at desktop 960x540 and phone-emulated 390x844 DPR 2, both as the
+// #gl canvas element (not the full page: a page capture includes HUD
+// text/buttons whose font metrics differ Windows vs Ubuntu CI, which
+// made the phone golden drift 0.034641 on CI while desktop stayed 0 —
+// the gate must prove GL pixels, not typography; integration-check #88
+// captures the element on both lanes for the same reason), after
+// __lumenFrame >= 30, and diff each capture against a
 // committed golden in tests/visual/golden/ with pixelmatch
 // (threshold 0.1, includeAA: false, pass if diff ratio < 0.1% of pixels).
 // Fixed camera/seed: demo.html has no camera input until a pointer
@@ -103,7 +108,7 @@ function diffPng(aBuf, bBuf) {
 
 const LANES = {
   desktop: { viewport: { width: 960, height: 540 }, capture: 'element' },
-  phone: { viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, capture: 'page' },
+  phone: { viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, capture: 'element' },
 };
 
 async function capture(browser, lane) {
