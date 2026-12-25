@@ -6,7 +6,7 @@
 > what is done, what is next, and what is missing without opening
 GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
-2026-12-25 02:33 CST by lumen-pm (sweep: testing overhaul filed — decision #86 + build issues #87–#90, #87 Ready; PR #85 PBR-box-visible head 7fcbab8 reviewer `Approved:`, PM holding final approval; PR #81 head e65c010 vision-check harness landed, PM opinion posted; PR #83 head e9b6f98 unchanged).
+2026-12-25 06:44 CST by lumen-pm (sweep: #100 triaged p0 M1 Core (shadow-inversion + iPhone box invisibility, Board Backlog); PR #101 shadow un-invert head 1e38a6b reviewer `Approved:` + CI green, PM opinion meets standards, binary-approved as `bradylangdale` (`reviewDecision=APPROVED`, Board Review) — #100 stays open for real-device/WebGPU legs; PR #81 head 6bbf980 PM opinion does not meet yet — vision-check still asserts 2/14 vs 3/16 scene, no reviewer verdict on this head; PR #99 head 86f4a3d reviewer blocked (goldens stale, desktop 0.330328 / phone 0.126751); PR #83 head d9dd2bd reviewer `Approved:` + CI green, PM holding on #82 real-device iPhone leg only).
 
 ## How PM keeps this alive (the rule Brady enforced)
 
