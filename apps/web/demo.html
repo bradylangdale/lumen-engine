@@ -42,7 +42,7 @@ shows draw calls / fps.</p>
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
 const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
-  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null };
+  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null, errors: [] };
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
 function boxGeometry(hx, hy, hz) {
@@ -361,7 +361,7 @@ else {
     `attribute vec3 position; uniform mat4 shadowVP; uniform mat4 model;
      void main(){ gl_Position = shadowVP * model * vec4(position, 1.0); }`));
   gl.attachShader(depthProg, shader(gl.FRAGMENT_SHADER,
-    `void main(){ gl_FragColor = vec4(1.0); }`)); // ES 1.00 style, like the main fs: this page's shaders compile as ES 1.00
+    `precision highp float; void main(){ gl_FragColor = vec4(1.0); }`)); // ES 1.00 style, like the main fs (precision explicit, not default)
   gl.linkProgram(depthProg);
   if (!gl.getProgramParameter(depthProg, gl.LINK_STATUS)) {
     setupError = setupError || ('DEPTH_LINK: ' + gl.getProgramInfoLog(depthProg));
@@ -370,6 +370,12 @@ else {
   const dShadowVP = gl.getUniformLocation(depthProg, 'shadowVP');
   const dModel = gl.getUniformLocation(depthProg, 'model');
   const dPos = gl.getAttribLocation(depthProg, 'position'); // cached: was re-queried per draw
+  if (dPos === -1) { setupError = setupError || 'DEPTH_POS: -1'; log('DEPTH_POS: -1'); }
+  // Dedicated VAO for the shadow pass: attrib state is isolated from the
+  // main pass, so a stale `normal`/position pointer can never leak into
+  // a shadow draw (the disable-all loop on a5ba210 still left shadow-box
+  // 0x502 on Brady's iPhone run 8076936787).
+  const shadowVAO = gl.createVertexArray();
   // Orthographic shadow camera: eye at KEY_LIGHT_POS looking at origin,
   // box half-extent 0.5 + quad at x=1.6 (half 1) + ground y=-1.2.
   function ortho(left, right, bottom, top, near, far) {
@@ -388,13 +394,26 @@ else {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     return { vbo, ibo, count: indices.length };
   }
+  // Position-only copy of an interleaved pos+normal array (6 floats per
+  // vertex: 3 position + 3 normal). The shadow pass draws positions
+  // only, so it uses stride 12 instead of the main pass's interleaved
+  // stride 24 — removing the normal-column offset from the shadow draw
+  // entirely (a5ba210's stride-24 shadow draw still 0x502'd).
+  function positionsOnly(interleaved) {
+    const out = new Float32Array(interleaved.length / 2); // 6 floats/vertex -> 3
+    for (let v = 0, src = 0; src < interleaved.length; v++, src += 6)
+      out.set(interleaved.subarray(src, src + 3), v * 3);
+    return out;
+  }
   function initMeshes() {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
     box = makeBuffers(boxGeo.positions, boxGeo.indices);
     quad = makeBuffers(quadPositions, quadIndices);
     ground = makeBuffers(groundPositions, groundIndices);
+    shadowBox = makeBuffers(positionsOnly(boxGeo.positions), boxGeo.indices);
+    shadowQuad = makeBuffers(positionsOnly(quadPositions), quadIndices);
   }
-  let box, quad, ground;
+  let box, quad, ground, shadowBox, shadowQuad;
   initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
@@ -427,17 +446,13 @@ else {
     return model;
   }
   function drawShadowMesh(mesh, offset, phasePrefix = 'shadow') {
-    // The depth program declares only `position`. Disable every attrib
-    // array first: `normal` stays enabled from the previous main draw,
-    // and if the main program's `position` location differs from the
-    // depth program's, both would be enabled with stale pointers — a
-    // second Apple-only variable in the shadow pass (aNor alone was
-    // not enough on d7f5354). Then set/enable only dPos.
-    // Sub-phase bisect (#113, Brady 8076936787: renderbuffer head
-    // a5ba210 still 0x502 at `shadow-box`, shadow-clear clean): drain
-    // getError() between individual calls and return the first
-    // {code, phase} so the next iPhone paste names bindBuffer vs
-    // vertexAttribPointer vs drawElements instead of lumping them.
+    // Dedicated shadow VAO + position-only stride-12 buffers: attrib
+    // state is isolated from the main pass, and no interleaved stride-24
+    // pointer is involved (a5ba210's disable-all loop on the shared
+    // default VAO still left shadow-box 0x502, Brady 8076936787).
+    // Sub-phase bisect: drain getError() between individual calls and
+    // return the first {code, phase} so the next iPhone paste names
+    // bindBuffer vs vertexAttribPointer vs drawElements.
     let firstSubErr = null;
     const subDrain = (sub) => {
       let e;
@@ -445,12 +460,10 @@ else {
         if (!firstSubErr) firstSubErr = { code: e, phase: `${phasePrefix}:${sub}` };
       }
     };
-    const maxAttribs = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
-    for (let i = 0; i < maxAttribs; i++) gl.disableVertexAttribArray(i);
-    subDrain('disable-attribs');
+    gl.bindVertexArray(shadowVAO);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
     subDrain('bindBuffer');
-    gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 12, 0);
     subDrain('vertexAttribPointer');
     gl.enableVertexAttribArray(dPos);
     subDrain('enableVertexAttribArray');
@@ -460,6 +473,7 @@ else {
     subDrain('uniform');
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
     subDrain('drawElements');
+    gl.bindVertexArray(null);
     return firstSubErr;
   }
 
@@ -498,11 +512,12 @@ else {
     // First-error attribution: drain getError() after each pass/draw so a
     // real-device 0x502 names its phase (shadow/box/quad/ground) instead of
     // only surfacing as a bare hex at frame end.
-    let firstErr = null;
+    const frameErrors = []; // every phase that raised, not just the first
     const drain = (phase) => {
       let e;
       while ((e = gl.getError()) !== gl.NO_ERROR) {
-        if (!firstErr) firstErr = { code: e, phase };
+        if (!frameErrors.some(x => x.code === e && x.phase === phase))
+          frameErrors.push({ code: e, phase });
       }
     };
     // Shadow pass: box + quad into the depth texture from the key light.
@@ -515,11 +530,11 @@ else {
     drain('shadow-clear');
     gl.useProgram(depthProg);
     gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
-    const boxErr = drawShadowMesh(box, [0,0,0], 'shadow-box');
-    if (boxErr && !firstErr) firstErr = boxErr;
+    const boxErr = drawShadowMesh(shadowBox, [0,0,0], 'shadow-box');
+    if (boxErr && !frameErrors.some(x => x.code === boxErr.code && x.phase === boxErr.phase)) frameErrors.push(boxErr);
     drain('shadow-box');
-    const quadErr = drawShadowMesh(quad, [1.6,0,0], 'shadow-quad');
-    if (quadErr && !firstErr) firstErr = quadErr;
+    const quadErr = drawShadowMesh(shadowQuad, [1.6,0,0], 'shadow-quad');
+    if (quadErr && !frameErrors.some(x => x.code === quadErr.code && x.phase === quadErr.phase)) frameErrors.push(quadErr);
     drain('shadow-quad');
     // Blit the depth renderbuffer into the samplable shadow texture.
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, shadowFbo);
@@ -544,18 +559,23 @@ else {
       drawMesh(ground, [0,0,0], { baseColor: [0.25,0.28,0.22], metalness: 0.0, roughness: 0.95 });
       drain('ground');
     }
-    // First-error attribution above: a half-drawn frame must fail the contract.
-    const ok = !firstErr;
+    // Every phase that raised must fail the contract, not just the first.
+    const ok = frameErrors.length === 0;
+    const firstErr = frameErrors[0] ?? null;
+    const errStr = e => 'GL error 0x' + e.code.toString(16) + ' (' + e.phase + ')';
     result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
     // Mirror window.__lumen.error so the frame-30 DEMO_JSON paste carries the
     // GL error hex + phase instead of a bare ok:false (#100 real-device leg).
-    result.error = ok ? null : 'GL error 0x' + firstErr.code.toString(16) + ' (' + firstErr.phase + ')';
+    // result.errors carries every phase — shadow-box alone no longer hides
+    // whether box/quad/ground also raised on the real device.
+    result.error = ok ? null : errStr(firstErr);
+    result.errors = frameErrors.map(errStr);
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
       frame: frames, triangles: frameTriangles, ok, shadow: true,
-      error: ok ? null : 'GL error 0x' + firstErr.code.toString(16) + ' (' + firstErr.phase + ')' };
+      error: ok ? null : errStr(firstErr), errors: result.errors };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
