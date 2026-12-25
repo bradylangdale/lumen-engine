@@ -16,6 +16,7 @@ import {
   vec3Normalize,
 } from "./math";
 
+/** Options for OrbitCamera: target, distances, sensitivity, damping. */
 export interface OrbitCameraOptions {
   /** Orbit target in world space. Defaults to the origin. */
   target?: Vec3;
@@ -262,6 +263,7 @@ export interface KeyLike {
   key: string;
 }
 
+/** Pointer/keyboard callback hooks OrbitCamera drives for orbit input. */
 export interface OrbitInputCallbacks {
   /** Orbit by azimuth/polar deltas in radians. */
   onOrbit?: (dAzimuth: number, dPolar: number) => void;

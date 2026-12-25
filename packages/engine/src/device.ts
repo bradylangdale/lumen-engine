@@ -14,8 +14,10 @@
  * never claim a compute/storage buffer it cannot back.
  */
 
+/** Render backend: WebGPU primary, WebGL2 fallback. */
 export type Backend = "webgpu" | "webgl2";
 
+/** Feature set a backend reports (compute, HDR, MSAA, etc.). */
 export interface Capabilities {
   backend: Backend;
   compute: boolean;
@@ -27,8 +29,10 @@ export interface Capabilities {
   maxSamples?: number;
 }
 
+/** How a buffer is consumed: vertex, index, storage, or uniform. */
 export type BufferUsage = "vertex" | "index" | "storage" | "uniform";
 
+/** Opaque handle to a buffer on a specific backend. */
 export interface BufferHandle {
   kind: Backend;
   usage: BufferUsage;
@@ -37,6 +41,7 @@ export interface BufferHandle {
   data: ArrayBuffer;
 }
 
+/** Backend-agnostic device: kind, capabilities, and buffer management. */
 export interface RenderDevice {
   readonly kind: Backend;
   readonly capabilities: Capabilities;
@@ -147,16 +152,19 @@ export class WebGL2Device extends BaseDevice {
   }
 }
 
+/** What the M0 WebGPU probe observed (presence, device, limits). */
 export interface ProbeWebGPUReport {
   present?: boolean;
   /** The spike sets `device: 'ok'` when a GPUDevice was created. */
   device?: string | null;
 }
 
+/** What the M0 WebGL2 probe observed (presence, version). */
 export interface ProbeWebGL2Report {
   present?: boolean;
 }
 
+/** Combined M0 backend probe results. */
 export interface ProbeReport {
   webgpu?: ProbeWebGPUReport | null;
   webgl2?: ProbeWebGL2Report | null;

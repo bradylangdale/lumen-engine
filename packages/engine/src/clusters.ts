@@ -21,6 +21,7 @@
 
 import { type Mat4, transformPoint, type Vec3 } from "./math";
 
+/** A point light: world-space position, colour, and intensity. */
 export interface PointLight {
   /** World-space position of the light centre. */
   position: Vec3;
@@ -28,6 +29,7 @@ export interface PointLight {
   radius: number;
 }
 
+/** Clustered-lighting grid dimensions: screen cells x/y and depth slices. */
 export interface ClusterGrid {
   /** Screen cells across (x). */
   clusterX: number;
@@ -50,6 +52,7 @@ export interface ClusterGrid {
   maxLightsPerCluster: number;
 }
 
+/** Default cluster grid (16 x 9 cells, 6 depth slices) for forward+. */
 export const DEFAULT_CLUSTER_GRID: ClusterGrid = {
   clusterX: 16,
   clusterY: 9,
@@ -61,6 +64,7 @@ export const DEFAULT_CLUSTER_GRID: ClusterGrid = {
   maxLightsPerCluster: 23,
 };
 
+/** Throw when any grid dimension is not a positive integer. */
 export function validateClusterGrid(grid: ClusterGrid): void {
   for (const [name, v] of [
     ["clusterX", grid.clusterX],
@@ -85,6 +89,7 @@ export function validateClusterGrid(grid: ClusterGrid): void {
   }
 }
 
+/** Total number of clusters for a grid (x * y * depth slices). */
 export function clusterCount(grid: ClusterGrid): number {
   return grid.clusterX * grid.clusterY * grid.depthSlices;
 }
@@ -159,6 +164,7 @@ function sphereIntersectsAabb(
   return d2 <= radius * radius;
 }
 
+/** Per-cluster light assignment plus the grid it was built for. */
 export interface ClusterAssignment {
   grid: ClusterGrid;
   /** Per-cluster light count, length clusterCount(grid). */
@@ -262,6 +268,7 @@ export function clusterLights(
   );
 }
 
+/** Texture index marking an empty slot in the cluster texture. */
 export const CLUSTER_TEXTURE_SENTINEL = 0xffffffff;
 
 /**

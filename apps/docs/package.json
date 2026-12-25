@@ -1,0 +1,23 @@
+{
+  "name": "@lumen/docs",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prebuild": "node sync-content.mjs",
+    "build": "astro build",
+    "dev": "astro dev",
+    "typecheck": "astro check --no-interactive"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.0",
+    "starlight-typedoc": "^0.23.0",
+    "typedoc": "^0.28.0",
+    "typedoc-plugin-markdown": "^4.6.0",
+    "typescript": "^5.6.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.0",
+    "astro": "^7.0.0"
+  }
+}
