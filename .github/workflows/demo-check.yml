@@ -1,11 +1,10 @@
 name: Demo check
-# #82: every M0/M1 demo page executed headlessly (SwiftShader) and
-# asserted against its own __lumen*__ contract, with screenshots.
-# demo.html additionally proves the backend-truth fix: resolved
-# webgpuProbe, pixelCheck.ok, #backend names WebGL2 (Tier 0).
-# SwiftShader-backed — availability/regression gate, not a real-GPU
-# or real-phone perf gate (desktop Chrome + iPhone manual record
-# still closes #46; PR #81 carries the responsive/mobile leg).
+# #93 superseded the #82 all-pages driver with a unified harness
+# (WebGL2 + WebGPU lanes, one launchOptions profile); this workflow now
+# runs that driver with the webgpu-vulkan profile, same as CI's
+# harness job. SwiftShader-backed — availability/regression gate, not
+# a real-GPU or real-phone perf gate (desktop Chrome + iPhone manual
+# record still closes #46; PR #81 carries the responsive/mobile leg).
 on:
   push:
     branches: [main]
@@ -26,15 +25,21 @@ jobs:
       # over CDP (no browser download, no repo dependency).
       - name: Install puppeteer-core
         run: npm install --no-save --no-package-lock puppeteer-core
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan1 mesa-vulkan-drivers
+      # ubuntu-26.04 runner image ships no google-chrome-stable in PATH
+      # (desktop-nightly.yml assumes it) — install from Google's deb repo.
+      - run: |
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+          which google-chrome-stable && google-chrome-stable --version
       - name: Start static file server
         run: |
           nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http-server.log 2>&1 &
           sleep 2
           curl -fsS http://127.0.0.1:8000/apps/web/demo.html >/dev/null
-          curl -fsS http://127.0.0.1:8000/spikes/m0/index.html >/dev/null
-      - name: Demo check (all pages)
+      - name: Demo check (WebGL2 + WebGPU lanes)
         run: |
-          node scripts/demo-check.mjs --all --out demo-check.json
+          node scripts/demo-check.mjs --url http://127.0.0.1:8000/apps/web/demo.html --profile webgpu-vulkan --out demo-check.json
           cat demo-check.json
       - name: Upload demo-check artifacts
         if: always()
