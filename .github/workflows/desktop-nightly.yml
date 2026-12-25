@@ -26,7 +26,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dev
+          fetch-depth: 0
+
+      # #96: `dev` was never created, so `ref: dev` failed every run at
+      # checkout (git fetch dev*: exit 1, run 51765198844). Self-heal:
+      # check out dev if it exists, else create it from main and push.
+      - name: Ensure dev branch exists
+        run: |
+          if git ls-remote --exit-code --heads origin dev >/dev/null 2>&1; then
+            git checkout -b dev origin/dev
+          else
+            git checkout main
+            git branch dev origin/main
+            git push origin dev
+          fi
 
       - uses: actions/setup-node@v4
         with:
