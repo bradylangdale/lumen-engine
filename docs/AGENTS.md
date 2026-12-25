@@ -45,7 +45,7 @@ issue (p0, earliest milestone)
   → worker confirms the written `Approved:` and a `PM approved:`
     review by `bradylangdale` exist (blocked → worker fixes, re-flags, reviewer
     nudges if no update; no PM/Brady ping until approval)
-  → worker merges on `PM approved:` review by `bradylangdale` + green CI (or Brady APPROVED + green CI when PM was unsure): gh pr merge <n> --squash --delete-branch
+  → worker merges on `PM approved:` review by `bradylangdale` + green CI + green render job (or Brady APPROVED + green CI + green render job when PM was unsure): gh pr merge <n> --squash --delete-branch. "CI green" alone is never approval — the render job is the `integration` job in `ci.yml` (readPixels box+quad+ground+shadow, desktop + phone-emulated) and, for visual changes, the `visual-gate` job in `visual.yml` (golden diff); a failing render job blocks the reviewer `Approved:` as well as the PM final approval
   → PM moves card → Done
 ```
 
@@ -70,7 +70,9 @@ instead of guessing.
 
 - Author never reviews; reviewer never approves; worker never
   merges without `PM approved:` review by `bradylangdale` (PM only)
-  or Brady `APPROVED` when PM was unsure, + green CI; PM never edits
+  or Brady `APPROVED` when PM was unsure, + green CI + green render
+  job (`integration` in `ci.yml`, plus `visual-gate` for visual
+  changes); PM never edits
   code or merges, and approves only after a reviewer `Approved:`.
 - One card In Progress per agent, one PR at a time.
 - If CI fails, the worker fixes the same branch — no second PR.
