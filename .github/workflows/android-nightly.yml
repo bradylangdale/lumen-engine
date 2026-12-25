@@ -26,19 +26,22 @@ jobs:
       - uses: actions/checkout@v4
 
       # KVM device permissions (reactivecircus/android-emulator-runner
-      # docs): grant the runner user access to /dev/kvm, then re-login
-      # is unnecessary because the action runs in the same shell env
-      # after this step via the udev rule + group add below.
+      # docs): MODE 0666 + static_node makes /dev/kvm accessible to
+      # the already-running shell — no re-login/group needed.
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload
-          # --name-match matches the device name, not the rule file:
-          # '99-kvm.rules' failed with "Failed to open the device
-          # '99-kvm.rules': Invalid argument" (run 51690841288).
+          # Official reactivecircus snippet: MODE 0666 + static_node so
+          # /dev/kvm is accessible to the already-running shell (a
+          # 0660/group-add rule never applied — the emulator-runner
+          # child process kept running in the pre-adduser session, so
+          # auto-detection disabled hw accel and -accel off died with
+          # "Software CPU emulation (-accel off) is not supported"
+          # unless ANDROID_I_WANT_MY_TCG=yes, see emulator step).
+          sudo modprobe kvm || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match='kvm' || true
-          sudo adduser "$USER" kvm || true
-          sudo -s ENV="PATH=$PATH" bash -c 'ls -l /dev/kvm || true'
+          ls -l /dev/kvm || true
 
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
@@ -55,6 +58,11 @@ jobs:
 
       - name: Android emulator — probe + demo
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # Fallback when auto-detection disables hw accel (-accel off):
+          # standard runners often expose no /dev/kvm, and -accel off
+          # without this is fatal in emulator 37 (run 51693505794).
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 34
           arch: x86_64
