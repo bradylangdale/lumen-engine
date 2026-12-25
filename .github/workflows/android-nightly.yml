@@ -73,24 +73,12 @@ jobs:
           # rejected as unknown by emulator 37.3.10 (run 51691395645:
           # emulator exited instantly, boot timeout burned 600s).
           emulator-options: "-no-window -gpu swiftshader -no-audio -no-boot-anim"
+          # One physical line: android-emulator-runner executes the
+          # script line-by-line via separate `sh -c` calls, so a
+          # multi-line function definition dies with
+          # "end of file unexpected (expecting \"}\")" (run 51695707951).
           script: |
-            set -eux
-            adb wait-for-device
-            adb shell input keyevent 3 || true
-            open_page() {
-              adb shell am start -a android.intent.action.VIEW \
-                -d "http://10.0.2.2:8000/$1" \
-                -t "text/html" \
-                com.google.android.apps.chrome/com.google.android.apps.chrome.main.Main || true
-              sleep 25
-              adb shell screencap -p > "$2"
-              adb shell dumpsys gfxinfo com.google.android.apps.chrome > "$3" || true
-            }
-            open_page spikes/m0/index.html nightly-probe.png nightly-probe-gfxinfo.txt
-            open_page apps/web/demo.html nightly-demo.png nightly-demo-gfxinfo.txt
-            adb logcat -d > nightly-logcat.txt || true
-            test -s nightly-probe.png
-            test -s nightly-demo.png
+            set -eux; adb wait-for-device; adb shell input keyevent 3 || true; open_page() { adb shell am start -a android.intent.action.VIEW -d "http://10.0.2.2:8000/$1" -t "text/html" com.google.android.apps.chrome/com.google.android.apps.chrome.main.Main || true; sleep 25; adb shell screencap -p > "$2"; adb shell dumpsys gfxinfo com.google.android.apps.chrome > "$3" || true; }; open_page spikes/m0/index.html nightly-probe.png nightly-probe-gfxinfo.txt; open_page apps/web/demo.html nightly-demo.png nightly-demo-gfxinfo.txt; adb logcat -d > nightly-logcat.txt || true; test -s nightly-probe.png; test -s nightly-demo.png
 
       # fps/draw-call assertion (#57 acceptance): parse the gfxinfo dumps
       # into nightly-fps-drawcalls.log; fails the job if either page
