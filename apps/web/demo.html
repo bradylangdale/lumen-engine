@@ -8,7 +8,13 @@
      window.__lumen / __lumenFps / __lumenDrawCalls / __lumenFrame /
      __lumenTriangles (debug contract, cf. ForwardPlusRenderer), plus
      window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
-     at frame 30. -->
+     at frame 30. Counters are counted, not literals (#87): drawMesh()
+     increments per-frame main-pass drawCalls/triangles (index count / 3,
+     asserting count % 3 === 0); the shadow pass (PR #85, drawShadowMesh)
+     is excluded. Count reconciliation: main draws box 12 + quad 2
+     (2 calls / 14 triangles); PR #85 adds the ground (3 calls / 16).
+     Any count change after this is a deliberate, reviewed mesh change.
+     A GL error after the main pass publishes __lumen.ok === false. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
 <style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
@@ -132,15 +138,24 @@ else {
       vec3 envSpec = f0 * envRadiance * (1.0 - roughness);
       radiance += envDiffuse + envSpec;
       gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
+  let setupError = null;
   function shader(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) log('SHADER:', gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      setupError = 'SHADER: ' + gl.getShaderInfoLog(s);
+      log('SHADER:', gl.getShaderInfoLog(s));
+    }
     return s;
   }
   const prog = gl.createProgram();
   gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
   gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    setupError = setupError || ('LINK: ' + gl.getProgramInfoLog(prog));
+    log('LINK:', gl.getProgramInfoLog(prog));
+  }
+  gl.useProgram(prog);
   const loc = n => gl.getUniformLocation(prog, n);
   const uViewProj = loc('viewProj'), uModel = loc('model'),
         uBase = loc('baseColor'), uMetal = loc('metalness'),
@@ -177,7 +192,13 @@ else {
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
 
+  // Per-frame main-pass counters (#87): reset in frame(), incremented
+  // only by drawMesh(). Shadow/depth passes (drawShadowMesh on PR #85)
+  // never touch these — the exclusion is here, not at publish time.
+  let frameDrawCalls = 0, frameTriangles = 0;
   function drawMesh(mesh, offset, material) {
+    if (mesh.count % 3 !== 0)
+      throw new Error('drawMesh: index count ' + mesh.count + ' is not a multiple of 3');
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
     gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 24, 12);
@@ -189,6 +210,7 @@ else {
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
   gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
@@ -200,27 +222,45 @@ else {
     const viewProj = multiply(perspective(Math.PI/3, 960/540, 0.1, 1000),
                               lookAt(cameraPosition(), cam.target, [0,1,0]));
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
+    frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count
     gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     drawMesh(box, [0,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.4 });
     drawMesh(quad, [1.6,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.3 });
-    result.drawCalls = 2; result.fps = Math.round(fps); result.frames = frames;
+    // Drain queued GL errors: a half-drawn frame must fail the contract.
+    let glError = gl.NO_ERROR, nextError;
+    while ((nextError = gl.getError()) !== gl.NO_ERROR) {
+      if (glError === gl.NO_ERROR) glError = nextError;
+    }
+    const ok = glError === gl.NO_ERROR;
+    result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
+    result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
-    // publish every frame; box 12 + quad 2 = 14 triangles.
-    window.__lumen = { fps: Math.round(fps), drawCalls: 2, frame: frames, triangles: 14 };
+    // publish counted main-pass values every frame; shadow pass excluded.
+    window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
+      frame: frames, triangles: frameTriangles, ok,
+      error: ok ? null : 'GL error 0x' + glError.toString(16) };
     window.__lumenFps = Math.round(fps);
-    window.__lumenDrawCalls = 2;
+    window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
-    window.__lumenTriangles = 14;
+    window.__lumenTriangles = frameTriangles;
     if (frames === 30) {
       window.__lumenDemo__ = result;
       log('DEMO_JSON ' + JSON.stringify(result));
-      log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: 2, triangles: 14,
+      log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: frameDrawCalls,
+        triangles: frameTriangles, ok,
         budget: { desktopFps: 60, mobileFps: 30, maxDrawCalls: 100 },
         device: 'pending Brady manual run (desktop Chrome + iPhone)' }));
     }
     requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  if (setupError) {
+    window.__lumen = { fps: 0, drawCalls: 0, frame: 0, triangles: 0, ok: false, error: setupError };
+    window.__lumenFps = 0; window.__lumenDrawCalls = 0;
+    window.__lumenFrame = 0; window.__lumenTriangles = 0;
+    log('SETUP_ERROR ' + setupError);
+  } else {
+    requestAnimationFrame(frame);
+  }
 
   // Input: drag orbit, wheel dolly, arrows orbit, reset button.
   let drag = null;
