@@ -9,8 +9,8 @@
 // name WebGL2 as the rendering backend.
 //
 // Pages (all local except pyodide's CDN):
-//   demo     apps/web/demo.html        __lumenFrame>=30, fps>0, drawCalls 2,
-//                                      triangles 14, pixelCheck.ok
+//   demo     apps/web/demo.html        __lumenFrame>=30, fps>0, drawCalls 3,
+//                                      triangles 16, pixelCheck.ok
 //   triangle spikes/m0/triangle.html   __lumenTriangle__: webgl2.ok, webgpu.ok
 //                                      with pixelCheck (blank canvas = fail)
 //   index    spikes/m0/index.html      __lumenCapabilities__: backend in
@@ -101,8 +101,8 @@ try {
         const L = data.lumen || {};
         if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
         if (!(L.fps > 0)) entry.failures.push(`fps=${L.fps} not >0`);
-        if (L.drawCalls !== 2) entry.failures.push(`drawCalls=${L.drawCalls} != 2`);
-        if (L.triangles !== 14) entry.failures.push(`triangles=${L.triangles} != 14`);
+        if (L.drawCalls !== 3) entry.failures.push(`drawCalls=${L.drawCalls} != 3`);
+        if (L.triangles !== 16) entry.failures.push(`triangles=${L.triangles} != 16`);
         if (L.backend !== 'webgl2') entry.failures.push(`backend=${L.backend} != webgl2`);
         if (!L.webgpuProbe || typeof L.webgpuProbe.present !== 'boolean')
           entry.failures.push('webgpuProbe missing/not resolved');
