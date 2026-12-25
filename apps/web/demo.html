@@ -313,18 +313,44 @@ else {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // #112: Brady's iPhone re-run on e62488b (DEPTH_COMPONENT16 + Uint16
+  // indices) still reported `GL error 0x502 (shadow)` — the depth
+  // texture/index changes were not the Apple trigger. The remaining
+  // shadow-only difference vs the main pass is the depth program: an
+  // empty `void main(){}` fragment shader with no color output, drawn
+  // into a depth-only FBO. Desktop ANGLE links/draws that fine, but
+  // WebKit/ANGLE-Metal raises INVALID_OPERATION (0x502) on every
+  // shadow drawElements. Give the depth program a real color output
+  // and attach a dummy RGBA8 color texture alongside the depth
+  // texture, so the Metal pipeline has the color attachment its
+  // depth-only render target expects; the color is discarded.
+  const shadowColorTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, shadowColorTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, 1024, 0,
+    gl.RGBA, gl.UNSIGNED_BYTE, null);
   const shadowFbo = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowColorTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    setupError = setupError || ('SHADOW_FBO: ' + gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
+    log('SHADOW_FBO_INCOMPLETE:', gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const depthProg = gl.createProgram();
   gl.attachShader(depthProg, shader(gl.VERTEX_SHADER,
     `attribute vec3 position; uniform mat4 shadowVP; uniform mat4 model;
      void main(){ gl_Position = shadowVP * model * vec4(position, 1.0); }`));
-  gl.attachShader(depthProg, shader(gl.FRAGMENT_SHADER, `void main(){}`));
+  gl.attachShader(depthProg, shader(gl.FRAGMENT_SHADER,
+    `void main(){ gl_FragColor = vec4(1.0); }`)); // ES 1.00 style, like the main fs: this page's shaders compile as ES 1.00
   gl.linkProgram(depthProg);
+  if (!gl.getProgramParameter(depthProg, gl.LINK_STATUS)) {
+    setupError = setupError || ('DEPTH_LINK: ' + gl.getProgramInfoLog(depthProg));
+    log('DEPTH_LINK:', gl.getProgramInfoLog(depthProg));
+  }
   const dShadowVP = gl.getUniformLocation(depthProg, 'shadowVP');
   const dModel = gl.getUniformLocation(depthProg, 'model');
+  const dPos = gl.getAttribLocation(depthProg, 'position'); // cached: was re-queried per draw
   // Orthographic shadow camera: eye at KEY_LIGHT_POS looking at origin,
   // box half-extent 0.5 + quad at x=1.6 (half 1) + ground y=-1.2.
   function ortho(left, right, bottom, top, near, far) {
@@ -382,7 +408,11 @@ else {
     return model;
   }
   function drawShadowMesh(mesh, offset) {
-    const dPos = gl.getAttribLocation(depthProg, 'position');
+    // Disable the main program's `normal` array: it stays enabled from
+    // the previous main draw, and the depth program does not declare
+    // it — an enabled-but-inactive array with a stale pointer is one
+    // less Apple-only variable in the shadow pass.
+    gl.disableVertexAttribArray(aNor);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
     gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(dPos);
@@ -434,14 +464,19 @@ else {
       }
     };
     // Shadow pass: box + quad into the depth texture from the key light.
+    // Sub-phase drains (#112): bind/clear, box, quad separately, so a
+    // recurrence names which shadow step Apple rejects instead of a
+    // lumped `shadow`.
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
     gl.viewport(0, 0, 1024, 1024);
     gl.clear(gl.DEPTH_BUFFER_BIT);
+    drain('shadow-clear');
     gl.useProgram(depthProg);
     gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
     drawShadowMesh(box, [0,0,0]);
+    drain('shadow-box');
     drawShadowMesh(quad, [1.6,0,0]);
-    drain('shadow');
+    drain('shadow-quad');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     fitCanvas();
     gl.useProgram(prog);
