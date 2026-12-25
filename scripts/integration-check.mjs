@@ -115,6 +115,24 @@ async function run(browser, name, viewport) {
     await page.waitForFunction((n) => window.__lumenFrame >= n, { timeout: timeoutMs }, minFrames);
     const lumen = await page.evaluate(() => window.__lumen);
     const pixels = await page.evaluate(PIXEL_SCAN);
+    // #100: the buffer must be the viewport's CSS box times DPR (capped 2),
+    // not a fixed 960x540 — a phone lane reading 960x540 proves nothing
+    // about the phone view (box at layout x 428-531 sat past the 390px
+    // fold). Desktop caps at 960 CSS px, so the same formula holds there.
+    const canvasGeo = await page.evaluate(() => {
+      const c = document.querySelector('#gl');
+      return { width: c.width, height: c.height,
+               clientWidth: c.clientWidth, clientHeight: c.clientHeight,
+               dpr: window.devicePixelRatio || 1 };
+    });
+    entry.canvas = canvasGeo;
+    const dprCap = Math.min(canvasGeo.dpr, 2);
+    if (canvasGeo.width !== Math.max(1, Math.floor((canvasGeo.clientWidth || 960) * dprCap)))
+      entry.failures.push(`canvas buffer ${canvasGeo.width}x${canvasGeo.height} != CSS box ${canvasGeo.clientWidth}x${canvasGeo.clientHeight} * DPR ${dprCap}`);
+    if (canvasGeo.height !== Math.max(1, Math.floor((canvasGeo.clientHeight || 540) * dprCap)))
+      entry.failures.push(`canvas buffer height ${canvasGeo.height} != CSS height ${canvasGeo.clientHeight} * DPR ${dprCap}`);
+    if (name === 'phone' && canvasGeo.width === 960 && canvasGeo.height === 540)
+      entry.failures.push('phone lane read fixed 960x540 buffer, not the phone viewport');
     entry.lumen = lumen; entry.pixels = pixels;
     const L = lumen || {}, P = pixels;
     if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
@@ -126,8 +144,8 @@ async function run(browser, name, viewport) {
     if (P.warm < 1000) entry.failures.push(`warm box pixels=${P.warm} < 1000`);
     if (P.teal < 1000) entry.failures.push(`teal quad pixels=${P.teal} < 1000`);
     if (P.ground < 1000) entry.failures.push(`ground pixels=${P.ground} < 1000`);
-    if (P.groundBBox.n && P.groundBBox.y[0] < 300)
-      entry.failures.push(`ground top y=${P.groundBBox.y[0]} < 300 (covers box/quad)`);
+    if (P.groundBBox.n && P.groundBBox.y[0] < 0.5 * P.height)
+      entry.failures.push(`ground top y=${P.groundBBox.y[0]} < ${0.5 * P.height} (covers box/quad)`);
     if (P.groundLumMax - P.groundLumMin < 40)
       entry.failures.push(`ground luminance range=${P.groundLumMin}-${P.groundLumMax} < 40 (no shadow contrast)`);
     if (P.groundShadowed < 10)
