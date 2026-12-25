@@ -67,7 +67,7 @@ Separate from `ci.yml`: nightly `cron: "0 3 * * *"` + manual
 |---|---|
 | API level | 34 (Android 14) |
 | AVD | `reactivecircus/android-emulator-runner@v2`, `arch: x86_64`, `target: google_apis`, `profile: pixel`, animations disabled |
-| GPU | SwiftShader (`-gpu swiftshader`, `-no-window`) |
+| GPU | SwiftShader (`-gpu swiftshader`, `-no-window`, `-no-boot-anim` — the long form `-no-boot-animation` is unknown to emulator 37) |
 | KVM | Enabled via udev rule `99-kvm.rules` (`KERNEL=="kvm", GROUP="kvm", MODE="0660"`) + `kvm` group membership. `udevadm trigger --name-match='kvm'` (device name, not the rule file — `99-kvm.rules` was invalid) |
 | Permissions | Top-level `contents: read` + `issues: write` — the default `GITHUB_TOKEN` is read-only, so the failure-issue step got HTTP 403 on `gh label create` in the first live run (51690841288) |
 | Pages | `spikes/m0/index.html` (capability probe) and `apps/web/demo.html` (M1 smoke demo), served from the runner host via `python3 -m http.server` and opened in the emulator's Chrome via the host alias `10.0.2.2:8000` |
