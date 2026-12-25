@@ -16,7 +16,7 @@
 - [x] Forward+ renderer, PBR materials, HDR env/IBL — #41/PR #50, #43/PR #53, #42/PR #63, #44/PR #60, #61 (2026-12-24)
 - [x] Orbit + first-person camera, input (mouse/keyboard/touch) — #45/PR #58 (2026-12-24)
 - [x] CI: typecheck, unit tests, Pages demo — #18, #30, #32
-- [ ] Smoke demo proving the exit criterion — #46 (M1 gate; browser demo page merged #67, headless fps 60/drawCalls 2 indicative only; needs manual desktop Chrome + iPhone verification + perf note). Nightly Android emulator merged #66 (#57, first live run pending)
+- [ ] Smoke demo proving the exit criterion — #46 (M1 gate; browser demo page merged #67, headless fps 60/drawCalls 2 indicative only; needs manual desktop Chrome + iPhone verification + perf note). Nightly Android emulator closed via #66 + #69 (#57; live runs green 51698264128 / 51700704055)
 
 ## M2 — Lighting & GI
 - [ ] Cascaded shadow maps + PCF
