@@ -66,6 +66,21 @@ def upload_asset(repo, pr, path, token, release_id=None):
     if release_id is None:
         release_id = get_release_id(repo, token)
     name = f"{pr}-{os.path.basename(path)}"
+    # Rolling release: a second PUT with the same asset name 422s
+    # ("already exists") — the 12:16Z run fell back to data URIs for
+    # desktop/phone-actual, whose 11:55Z assets still existed. Delete
+    # any existing asset with this name first (best effort: a list
+    # failure must not block the upload).
+    try:
+        for existing in api_request(
+                "GET", f"https://api.github.com/repos/{repo}/releases/{release_id}/assets",
+                token).get("assets", []):
+            if existing.get("name") == name:
+                api_request("DELETE",
+                            f"https://api.github.com/repos/{repo}/releases/assets/{existing['id']}",
+                            token)
+    except Exception:
+        pass
     with open(path, "rb") as f:
         data = f.read()
     asset = api_request(
