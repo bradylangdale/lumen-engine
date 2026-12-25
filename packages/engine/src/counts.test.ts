@@ -10,9 +10,10 @@ describe("countMainPass (#87)", () => {
   });
 
   it("adding a main-pass mesh changes the count (ground 2 -> 3 calls, 16)", () => {
-    expect(
-      countMainPass([{ count: 36 }, { count: 6 }, { count: 6 }]),
-    ).toEqual({ drawCalls: 3, triangles: 16 });
+    expect(countMainPass([{ count: 36 }, { count: 6 }, { count: 6 }])).toEqual({
+      drawCalls: 3,
+      triangles: 16,
+    });
   });
 
   it("excludes the shadow pass: shadow re-draws of box+quad add nothing", () => {
