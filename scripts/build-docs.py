@@ -216,7 +216,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     if args.check:
-        out = Path(tempfile.mkdtemp(prefix="lumen-docs-"))
+        # Keep the check dir on the same filesystem as apps/docs: in the
+        # docker CI job /tmp is a separate mount from the /work bind, and
+        # Astro's prerender asset rename() then fails with EXDEV.
+        out = Path(tempfile.mkdtemp(prefix="lumen-docs-", dir=ROOT))
     else:
         out = ROOT / args.out
         if out.exists():
