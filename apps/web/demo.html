@@ -42,7 +42,7 @@ shows draw calls / fps.</p>
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
 const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
-  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0 };
+  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null };
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
 function boxGeometry(hx, hy, hz) {
@@ -447,6 +447,9 @@ else {
     const ok = glError === gl.NO_ERROR;
     result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
+    // Mirror window.__lumen.error so the frame-30 DEMO_JSON paste carries the
+    // GL error hex instead of a bare ok:false (#100 real-device leg).
+    result.error = ok ? null : 'GL error 0x' + glError.toString(16);
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
