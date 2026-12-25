@@ -1,0 +1,91 @@
+name: Desktop Nightly
+# Desktop counterpart of android-nightly.yml (#46): headless Chrome
+# (SwiftShader) renders apps/web/demo.html and asserts the page's
+# __lumen*__ debug contract (frame>=30, fps>0, drawCalls<=100).
+# Runs on `dev` (PRs land on dev first; see docs/CI-CD.md
+# "dev -> main promotion"). On success it opens/updates the
+# dev -> main promotion PR; on failure it opens/updates a
+# high-priority (priority:p1) issue. SwiftShader-backed, so this is
+# a regression/availability gate, not a real-GPU perf gate — the
+# M1 manual record (desktop Chrome + iPhone, fps vs budget) still
+# closes #46.
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  desktop-nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Runner ships google-chrome-stable; puppeteer-core drives it
+      # over CDP (no browser download, no repo dependency).
+      - name: Install puppeteer-core
+        run: npm install --no-save --no-package-lock puppeteer-core
+
+      - name: Start static file server
+        run: |
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http-server.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8000/apps/web/demo.html >/dev/null
+
+      - name: Desktop headless render assertion
+        run: |
+          node scripts/desktop-nightly.mjs \
+            --url http://127.0.0.1:8000/apps/web/demo.html \
+            --out desktop-nightly.json
+          cat desktop-nightly.json
+
+      - name: Upload desktop-nightly artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-nightly
+          path: |
+            desktop-nightly.json
+            desktop-nightly.png
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Open/update desktop nightly failure issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create nightly --color "d73a49" --description "Desktop/Android nightly" || true
+          gh label create priority:p1 --color "fb8c00" --description "High priority" || true
+          title="[nightly] Desktop headless failure"
+          existing=$(gh issue list --label nightly --state open --search "$title" --json number --jq '.[0].number // empty')
+          body="Desktop nightly failed (run ${{ github.run_id }}, ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}). See the \`desktop-nightly\` artifact (14-day retention) for desktop-nightly.json / .png. Assertion: __lumen frame>=30, fps>0, drawCalls 1..100 (SwiftShader, indicative only)."
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "$body"
+          else
+            gh issue create --title "$title" --label "nightly,priority:p1" --body "$body"
+          fi
+
+      - name: Open/update dev -> main promotion PR
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          existing=$(gh pr list --base main --head dev --state open --json number --jq '.[0].number // empty')
+          body="Nightly promotion: desktop nightly green on \`dev\` (run ${{ github.run_id }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}). Reviewer: Brady — approve/merge to land \`dev\` on \`main\`. Android nightly runs on \`dev\` separately (android-nightly.yml)."
+          if [ -n "$existing" ]; then
+            gh pr comment "$existing" --body "$body"
+          else
+            gh pr create --base main --head dev --title "Nightly promotion: dev -> main (desktop nightly green)" --body "$body"
+          fi
