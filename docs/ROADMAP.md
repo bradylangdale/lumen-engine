@@ -13,10 +13,10 @@
 
 ## M1 — Core renderer — scoped (#25 → docs/M1-CORE-SCOPE.md), build issues #39–#47, see docs/PLANNING.md
 - [x] Scene graph, transforms, mesh loading (glTF boxes/primitives) — #39/PR #49, #40/PR #54 (2026-12-24)
-- [ ] Forward+ renderer, PBR materials, HDR env/IBL — #41/PR #50 ✓, #43/PR #53 ✓, #42 (Ready), #44 (PR #60 head 38c29f9)
+- [x] Forward+ renderer, PBR materials, HDR env/IBL — #41/PR #50, #43/PR #53, #42/PR #63, #44/PR #60, #61 (2026-12-24)
 - [x] Orbit + first-person camera, input (mouse/keyboard/touch) — #45/PR #58 (2026-12-24)
 - [x] CI: typecheck, unit tests, Pages demo — #18, #30, #32
-- [ ] Smoke demo proving the exit criterion — #46 (M1 gate; smoke demo merged #59, needs #42 + #44 + device verification)
+- [ ] Smoke demo proving the exit criterion — #46 (M1 gate; browser demo page merged #67, headless fps 60/drawCalls 2 indicative only; needs manual desktop Chrome + iPhone verification + perf note). Nightly Android emulator merged #66 (#57, first live run pending)
 
 ## M2 — Lighting & GI
 - [ ] Cascaded shadow maps + PCF
