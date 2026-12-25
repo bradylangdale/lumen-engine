@@ -94,8 +94,11 @@ const executablePath = chromeCandidates.find((p) => existsSync(p))
 
 // Compare two PNG buffers; returns {ratio, pixels, total, diffBuffer}.
 function diffPng(aBuf, bBuf) {
-  const a = PNG.sync.read(aBuf);
-  const b = PNG.sync.read(bBuf);
+  // puppeteer-core >=26 returns a Uint8Array from element.screenshot();
+  // pngjs SyncReader slices it and then calls readUInt32BE, which only
+  // Buffer has — normalize both inputs to Buffer first.
+  const a = PNG.sync.read(Buffer.from(aBuf));
+  const b = PNG.sync.read(Buffer.from(bBuf));
   if (a.width !== b.width || a.height !== b.height) {
     return { ratio: 1, pixels: a.width * a.height, total: a.width * a.height,
              diffBuffer: null, sizeMismatch: `${a.width}x${a.height} vs ${b.width}x${b.height}` };
