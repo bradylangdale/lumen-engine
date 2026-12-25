@@ -11,6 +11,13 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
+# The failure-issue step below needs issues: write — the default
+# GITHUB_TOKEN (contents: read only) got HTTP 403 on `gh label create`
+# in run 51690841288, so no failure issue was ever created.
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   android-emulator:
     runs-on: ubuntu-latest
@@ -26,7 +33,10 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload
-          sudo udevadm trigger --name-match=99-kvm.rules
+          # --name-match matches the device name, not the rule file:
+          # '99-kvm.rules' failed with "Failed to open the device
+          # '99-kvm.rules': Invalid argument" (run 51690841288).
+          sudo udevadm trigger --name-match='kvm' || true
           sudo adduser "$USER" kvm || true
           sudo -s ENV="PATH=$PATH" bash -c 'ls -l /dev/kvm || true'
 
