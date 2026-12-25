@@ -324,17 +324,36 @@ else {
   // and attach a dummy RGBA8 color texture alongside the depth
   // texture, so the Metal pipeline has the color attachment its
   // depth-only render target expects; the color is discarded.
-  const shadowColorTex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, shadowColorTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1024, 1024, 0,
-    gl.RGBA, gl.UNSIGNED_BYTE, null);
+  // #112 follow-up (Brady's d7f5354 re-run, 8076565980): color texture
+  // alongside the depth texture did not clear the Apple 0x502 — the
+  // clear passed (shadow-clear drain clean) but the first drawElements
+  // into the texture-attached FBO still raised INVALID_OPERATION.
+  // Renderbuffers are the less fragile render target on ANGLE-Metal:
+  // depth + color renderbuffers for the draw, then blit the depth
+  // renderbuffer into the samplable shadowTex. The texture-as-render-
+  // target path is gone from the draw entirely.
+  const shadowDepthRB = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, shadowDepthRB);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, 1024, 1024);
+  const shadowColorRB = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, shadowColorRB);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 1024, 1024);
   const shadowFbo = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, shadowColorTex, 0);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, shadowDepthRB);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, shadowColorRB);
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
     setupError = setupError || ('SHADOW_FBO: ' + gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
     log('SHADOW_FBO_INCOMPLETE:', gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  // Blit target: depth-only FBO holding the samplable shadow texture.
+  const shadowTexFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTexFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    setupError = setupError || ('SHADOW_TEX_FBO: ' + gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
+    log('SHADOW_TEX_FBO_INCOMPLETE:', gl.checkFramebufferStatus(gl.FRAMEBUFFER).toString(16));
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   const depthProg = gl.createProgram();
@@ -408,11 +427,14 @@ else {
     return model;
   }
   function drawShadowMesh(mesh, offset) {
-    // Disable the main program's `normal` array: it stays enabled from
-    // the previous main draw, and the depth program does not declare
-    // it — an enabled-but-inactive array with a stale pointer is one
-    // less Apple-only variable in the shadow pass.
-    gl.disableVertexAttribArray(aNor);
+    // The depth program declares only `position`. Disable every attrib
+    // array first: `normal` stays enabled from the previous main draw,
+    // and if the main program's `position` location differs from the
+    // depth program's, both would be enabled with stale pointers — a
+    // second Apple-only variable in the shadow pass (aNor alone was
+    // not enough on d7f5354). Then set/enable only dPos.
+    const maxAttribs = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
+    for (let i = 0; i < maxAttribs; i++) gl.disableVertexAttribArray(i);
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
     gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(dPos);
@@ -469,7 +491,7 @@ else {
     // lumped `shadow`.
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFbo);
     gl.viewport(0, 0, 1024, 1024);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); // both: color RB was left uninitialized on the texture path
     drain('shadow-clear');
     gl.useProgram(depthProg);
     gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
@@ -477,6 +499,11 @@ else {
     drain('shadow-box');
     drawShadowMesh(quad, [1.6,0,0]);
     drain('shadow-quad');
+    // Blit the depth renderbuffer into the samplable shadow texture.
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, shadowFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, shadowTexFbo);
+    gl.blitFramebuffer(0, 0, 1024, 1024, 0, 0, 1024, 1024, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    drain('shadow-blit');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     fitCanvas();
     gl.useProgram(prog);
