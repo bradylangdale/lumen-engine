@@ -122,6 +122,7 @@ async function run(browser, name, viewport) {
     if (L.drawCalls !== 3) entry.failures.push(`drawCalls=${L.drawCalls} != 3`);
     if (L.triangles !== 16) entry.failures.push(`triangles=${L.triangles} != 16`);
     if (L.shadow !== true) entry.failures.push(`shadow=${L.shadow} != true`);
+    if (L.ok !== true) entry.failures.push(`ok=${L.ok} != true (error=${L.error ?? 'none'})`);
     if (P.warm < 1000) entry.failures.push(`warm box pixels=${P.warm} < 1000`);
     if (P.teal < 1000) entry.failures.push(`teal quad pixels=${P.teal} < 1000`);
     if (P.ground < 1000) entry.failures.push(`ground pixels=${P.ground} < 1000`);
