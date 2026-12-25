@@ -409,10 +409,19 @@ else {
       try {
         const read = (x, y) => { const b = new Uint8Array(4);
           gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b]; };
-        const centre = read(512, 477), corner = read(10, 530);
+        // Grid over the warm-box bbox (integration PIXEL_SCAN: x 457-567,
+        // page-y 0-125 => GL y 414-539) instead of one fragile point:
+        // take the red-dominant sample with the highest red channel.
+        let centre = null;
+        for (let gy = 420; gy <= 535; gy += 15)
+          for (let gx = 460; gx <= 560; gx += 20) {
+            const px = read(gx, gy);
+            if (px[0] > 180 && px[0] > px[1] && px[0] > px[2] &&
+                (!centre || px[0] > centre[0])) centre = px;
+          }
+        const corner = read(10, 530);
         result.pixelCheck = { centre, corner,
-          ok: centre[0] > 180 && centre[0] > centre[1] && centre[0] > centre[2] &&
-              corner[0] < 40 && corner[1] < 50 && corner[2] < 80 };
+          ok: !!centre && corner[0] < 40 && corner[1] < 50 && corner[2] < 80 };
         window.__lumenPixelCheck = result.pixelCheck;
       } catch (e) { result.pixelCheck = { error: String(e) }; }
     }
