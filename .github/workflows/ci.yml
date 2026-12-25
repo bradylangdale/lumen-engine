@@ -19,6 +19,28 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - run: node --test scripts/harness.test.mjs
+
+  harness:
+    runs-on: ubuntu-latest
+    # WebGL2 + WebGPU lanes (#93): SwiftShader WebGL2 pixelCheck plus a
+    # WebGPU adapter probe on the Vulkan profile — libvulkan1 /
+    # mesa-vulkan-drivers provide the loader/ICD without which
+    # requestAdapter() returns null. Same puppeteer-core driver as
+    # desktop-nightly; no second driver.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock puppeteer-core
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan1 mesa-vulkan-drivers
+      - run: |
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http-server.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8000/apps/web/demo.html >/dev/null
+          node scripts/demo-check.mjs --url http://127.0.0.1:8000/apps/web/demo.html --profile webgpu-vulkan --out demo-check.json
+          cat demo-check.json
 
   docs:
     runs-on: ubuntu-latest
