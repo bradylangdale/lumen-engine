@@ -392,7 +392,21 @@ else {
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
     const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-    return { vbo, ibo, count: indices.length };
+    return { vbo, ibo, count: indices.length, indexed: true };
+  }
+  function makeNonIndexedBuffers(positions, vertexCount) {
+    const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
+    return { vbo, ibo: null, count: vertexCount, indexed: false };
+  }
+  // Expand an indexed vertex array into draw order: one copy of
+  // strideFloats floats per index (6 for interleaved pos+normal,
+  // 3 for position-only). Used for the box only, see initMeshes.
+  function expandIndexed(positions, indices, strideFloats) {
+    const out = new Float32Array(indices.length * strideFloats);
+    for (let i = 0; i < indices.length; i++)
+      out.set(positions.subarray(indices[i] * strideFloats, (indices[i] + 1) * strideFloats), i * strideFloats);
+    return out;
   }
   // Position-only copy of an interleaved pos+normal array (6 floats per
   // vertex: 3 position + 3 normal). The shadow pass draws positions
@@ -407,10 +421,18 @@ else {
   }
   function initMeshes() {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
-    box = makeBuffers(boxGeo.positions, boxGeo.indices);
+    // Box only, non-indexed: Brady's iPhone run 8077319456 on 8fc2ff8
+    // named shadow-box:drawElements (all setup drains clean) plus a
+    // second 0x502 (box) in the main pass, while shadow-quad, quad and
+    // ground drawElements stayed clean. The only common factor is the
+    // box index path itself (36 Uint16 entries, max index 23 vs 6/3
+    // for quad/ground). Draw the box expanded in draw order via
+    // drawArrays instead — no index buffer, no UNSIGNED_SHORT fetch —
+    // in both passes; quad/ground keep drawElements as controls.
+    box = makeNonIndexedBuffers(expandIndexed(boxGeo.positions, boxGeo.indices, 6), boxGeo.indices.length);
     quad = makeBuffers(quadPositions, quadIndices);
     ground = makeBuffers(groundPositions, groundIndices);
-    shadowBox = makeBuffers(positionsOnly(boxGeo.positions), boxGeo.indices);
+    shadowBox = makeNonIndexedBuffers(expandIndexed(positionsOnly(boxGeo.positions), boxGeo.indices, 3), boxGeo.indices.length);
     shadowQuad = makeBuffers(positionsOnly(quadPositions), quadIndices);
   }
   let box, quad, ground, shadowBox, shadowQuad;
@@ -429,13 +451,14 @@ else {
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
     gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 24, 12);
     gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aNor);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    if (mesh.indexed) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     const model = new Float32Array(16); model[15] = 1;
     model[0]=model[5]=model[10]=1; model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
     gl.uniformMatrix4fv(uModel, false, model);
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    if (mesh.indexed) gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    else gl.drawArrays(gl.TRIANGLES, 0, mesh.count); // non-indexed box: count = vertices
     frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
@@ -467,12 +490,11 @@ else {
     subDrain('vertexAttribPointer');
     gl.enableVertexAttribArray(dPos);
     subDrain('enableVertexAttribArray');
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
-    subDrain('bindIndexBuffer');
+    if (mesh.indexed) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo); subDrain('bindIndexBuffer'); }
     gl.uniformMatrix4fv(dModel, false, translation(offset));
     subDrain('uniform');
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
-    subDrain('drawElements');
+    if (mesh.indexed) { gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0); subDrain('drawElements'); }
+    else { gl.drawArrays(gl.TRIANGLES, 0, mesh.count); subDrain('drawArrays'); } // non-indexed box: count = vertices
     gl.bindVertexArray(null);
     return firstSubErr;
   }
