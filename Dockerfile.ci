@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # Reproducible CI image for #18: pinned Node + pnpm (from package.json
 # packageManager) + stdlib-only Python for scripts/build-docs.py.
+# The docs build itself is Astro (apps/docs) — Node + pnpm cover it.
 # Used by the `docker` job in .github/workflows/ci.yml on every PR.
 FROM node:22.12.0-bookworm-slim
 

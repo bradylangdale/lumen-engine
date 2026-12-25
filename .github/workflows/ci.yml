@@ -1,9 +1,9 @@
 name: CI
+
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
-    branches: [main, dev]
 
 jobs:
   check:
@@ -11,9 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        # version comes from package.json "packageManager": pnpm@10.0.0
       - uses: actions/setup-node@v4
-        with: { node-version: 22, cache: pnpm }
+        with:
+          node-version: 22
+          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
@@ -23,19 +24,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
       - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
       - run: python3 scripts/build-docs.py --check
+      - run: python3 -m unittest scripts.test_build_docs
 
-  # Dockerized gate (#18): same checks as `check`/`docs` inside the pinned
-  # Dockerfile.ci image, so CI does not depend on runner image drift.
-  # Context name `docker` is required by branch protection on main.
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t lumen-ci -f Dockerfile.ci .
-      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm install --frozen-lockfile
-      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm typecheck
-      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm test
-      - run: docker run --rm -v "$PWD:/work" -w /work lumen-ci python3 scripts/build-docs.py --check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build CI image
+        run: docker build -t lumen-ci -f Dockerfile.ci .
+      - name: Run checks in image
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm install --frozen-lockfile
+          docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm typecheck
+          docker run --rm -v "$PWD:/work" -w /work lumen-ci pnpm test
+          docker run --rm -v "$PWD:/work" -w /work lumen-ci python3 scripts/build-docs.py --check

@@ -5,6 +5,7 @@
 // M1-4: HDR env precompute — equirect -> prefiltered cubemap mip chain (#42).
 // M1-6: clustered light culling — compute (WebGPU) + CPU texture (WebGL2) (#44).
 // M0 capability probe lives in spikes/m0 (#2); no three.js runtime (ADR-002).
+/** Semver of the @lumen/engine package. */
 export const ENGINE_VERSION = "0.1.0";
 
 export * from "./bounds";

@@ -9,6 +9,8 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "dev": "pnpm --filter @lumen/web dev",
+    "docs": "pnpm --filter @lumen/docs build",
+    "docs:dev": "pnpm --filter @lumen/docs dev",
     "lint": "biome check .",
     "format": "biome check --write ."
   },

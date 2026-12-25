@@ -7,6 +7,7 @@
  * face — the same layout the later PBR shader pair (#41) consumes.
  */
 
+/** Interleaved-ready geometry: positions, normals, indices. */
 export interface GeometryData {
   /** Interleaved-ready vertex positions, 3 floats per vertex. */
   positions: Float32Array;

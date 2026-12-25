@@ -29,6 +29,7 @@
 import type { Vec3 } from "./math";
 import type { GeometryData } from "./primitives";
 
+/** PBR material fields parsed from a glTF material. */
 export interface GltfPBRMaterial {
   /** sRGB base colour factor, 4 channels [r, g, b, a] (spec default [1,1,1,1]). */
   baseColorFactor: [number, number, number, number];
@@ -42,6 +43,7 @@ export interface GltfPBRMaterial {
   doubleSided: boolean;
 }
 
+/** A glTF node's transform (position, rotation, scale). */
 export interface GltfNodeTransform {
   /** Node `translation` (default [0,0,0]). */
   position: [number, number, number];
@@ -51,6 +53,7 @@ export interface GltfNodeTransform {
   scale: [number, number, number];
 }
 
+/** A mesh imported from glTF: geometry plus its PBR material. */
 export interface ImportedGltfMesh {
   /** Geometry in the same layout `createBoxGeometry` returns. */
   geometry: GeometryData;
