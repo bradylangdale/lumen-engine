@@ -15,7 +15,13 @@
      triangles=16 — box 12 + quad 2 + ground 2; the shadow pass draws
      box+quad again for depth only and is not counted), plus
      window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
-     at frame 30. -->
+     at frame 30. Counters are counted, not literals (#87): drawMesh()
+     increments per-frame main-pass drawCalls/triangles (index count / 3,
+     asserting count % 3 === 0); the shadow pass (PR #85, drawShadowMesh)
+     is excluded. Count reconciliation: main draws box 12 + quad 2
+     (2 calls / 14 triangles); PR #85 adds the ground (3 calls / 16).
+     Any count change after this is a deliberate, reviewed mesh change.
+     A GL error after the main pass publishes __lumen.ok === false. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
 <style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
@@ -111,10 +117,67 @@ function multiply(a, b) { // a * b, column-major
   } return o;
 }
 
+// ---- WebGPU probe (#93): adapter truth + error honesty, shared by the
+// tier1 button and scripts/demo-check.mjs (window.__lumenWebGPUProbe).
+// requestAdapter() null is retried (cold-start GPU process), then fails
+// with an explicit reason. Errors come from uncaptured-error + error
+// scopes around setup/frame 1; readback is buffer.mapAsync() after
+// queue.onSubmittedWorkDone(). Defined outside the WebGL2 else-branch
+// so the WebGPU lane is probed even when WebGL2 is missing.
+window.__lumenWebGPUProbe = async () => {
+  if (!('gpu' in navigator)) return { present: false, reason: 'navigator.gpu missing' };
+  const powerPreference = 'high-performance';
+  let adapter = null;
+  for (let attempt = 1; attempt <= 3 && !adapter; attempt++) {
+    try { adapter = await navigator.gpu.requestAdapter({ powerPreference }); }
+    catch (e) { adapter = null; }
+    if (!adapter && attempt < 3) await new Promise(r => setTimeout(r, 250));
+  }
+  if (!adapter) return { present: false, powerPreference,
+    reason: `requestAdapter() returned null after 3 attempts — cold-start GPU process, missing Vulkan loader/ICD, or missing --enable-unsafe-webgpu / --use-webgpu-adapter flags (not "no WebGPU")` };
+  const info = adapter.info ?? {};
+  const summary = { present: true, powerPreference,
+    vendor: info.vendor ?? null, device: info.device ?? null,
+    architecture: info.architecture ?? null,
+    isFallbackAdapter: adapter.isFallbackAdapter ?? null };
+  let device;
+  try { device = await adapter.requestDevice(); }
+  catch (e) { return { ...summary, device: false, error: 'requestDevice: ' + e.message }; }
+  const errors = [];
+  let lostReason = null;
+  device.lost.then(info => { lostReason = info.reason ?? 'device lost'; });
+  device.addEventListener('uncaptured-error', e => errors.push('uncaptured-error: ' + e.error.message));
+  device.pushErrorScope('validation');
+  let buffer;
+  try {
+    buffer = device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, new Uint8Array([1, 2, 3, 4]));
+  } catch (e) { errors.push('setup: ' + e.message); }
+  const scopeError = await device.popErrorScope();
+  if (scopeError) errors.push('validation: ' + scopeError.message);
+  let readback = null;
+  if (buffer && !errors.length) {
+    try {
+      await device.queue.onSubmittedWorkDone();
+      await buffer.mapAsync(GPUMapMode.READ);
+      readback = [...new Uint8Array(buffer.getMappedRange())];
+      buffer.unmap();
+    } catch (e) { errors.push('readback: ' + e.message); }
+  }
+  if (buffer) buffer.destroy();
+  return { ...summary, device: true, errors, readback, deviceLost: lostReason };
+};
+
 const gl = document.querySelector('#gl').getContext('webgl2', { preserveDrawingBuffer: true });
 if (!gl) { log('NO_WEBGL2: WebGL2 unavailable'); result.webgl2 = 'missing'; }
 else {
   result.webgl2 = gl.getParameter(gl.VERSION);
+  // WEBGL_debug_renderer_info: unmasked vendor/renderer, for adapter truth.
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    result.webgl2Vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+    result.webgl2Renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+  }
   const vs = `attribute vec3 position; attribute vec3 normal;
     uniform mat4 viewProj; uniform mat4 model;
     varying vec3 vNormal; varying vec3 vWorld;
@@ -181,15 +244,24 @@ else {
       vec3 envSpec = f0 * envRadiance * (1.0 - roughness);
       radiance += envDiffuse + envSpec;
       gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
+  let setupError = null;
   function shader(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) log('SHADER:', gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      setupError = 'SHADER: ' + gl.getShaderInfoLog(s);
+      log('SHADER:', gl.getShaderInfoLog(s));
+    }
     return s;
   }
   const prog = gl.createProgram();
   gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
   gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(prog); gl.useProgram(prog);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    setupError = setupError || ('LINK: ' + gl.getProgramInfoLog(prog));
+    log('LINK:', gl.getProgramInfoLog(prog));
+  }
+  gl.useProgram(prog);
   const loc = n => gl.getUniformLocation(prog, n);
   const uViewProj = loc('viewProj'), uModel = loc('model'),
         uBase = loc('baseColor'), uMetal = loc('metalness'),
@@ -224,7 +296,7 @@ else {
   // ---- shadow map: 1024 depth texture + FBO, depth-only program ----
   const shadowTex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT, 1024, 1024, 0,
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, 1024, 1024, 0,
     gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
@@ -260,14 +332,24 @@ else {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     return { vbo, ibo, count: indices.length };
   }
-  const boxGeo = boxGeometry(0.5, 0.5, 0.5);
-  const box = makeBuffers(boxGeo.positions, boxGeo.indices);
-  const quad = makeBuffers(quadPositions, quadIndices);
-  const ground = makeBuffers(groundPositions, groundIndices);
+  function initMeshes() {
+    const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+    box = makeBuffers(boxGeo.positions, boxGeo.indices);
+    quad = makeBuffers(quadPositions, quadIndices);
+    ground = makeBuffers(groundPositions, groundIndices);
+  }
+  let box, quad, ground;
+  initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
 
+  // Per-frame main-pass counters (#87): reset in frame(), incremented
+  // only by drawMesh(). Shadow/depth passes (drawShadowMesh on PR #85)
+  // never touch these — the exclusion is here, not at publish time.
+  let frameDrawCalls = 0, frameTriangles = 0;
   function drawMesh(mesh, offset, material) {
+    if (mesh.count % 3 !== 0)
+      throw new Error('drawMesh: index count ' + mesh.count + ' is not a multiple of 3');
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
     gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 24, 12);
@@ -279,6 +361,7 @@ else {
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
   function translation(offset) {
@@ -298,8 +381,9 @@ else {
   }
 
   gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
-  let frames = 0, lastT = performance.now(), fps = 0;
+  let frames = 0, lastT = performance.now(), fps = 0, contextLost = false;
   function frame() {
+    if (contextLost) return; // halted on webglcontextlost; restored restarts
     const now = performance.now();
     if (frames > 0 && now > lastT) fps = 1000 / (now - lastT);
     lastT = now; frames++;
@@ -320,33 +404,69 @@ else {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, shadowTex);
     gl.uniformMatrix4fv(uShadowVP, false, shadowVP);
+    frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count; shadow pass excluded
     gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     drawMesh(box, [0,0,0], { baseColor: [0.9,0.45,0.1], metalness: 0.9, roughness: 0.4 });
     drawMesh(quad, [1.6,0,0], { baseColor: [0.1,0.55,0.5], metalness: 0.0, roughness: 0.5 });
-    drawMesh(ground, [0,0,0], { baseColor: [0.25,0.28,0.22], metalness: 0.0, roughness: 0.95 });
-    result.drawCalls = 3; result.fps = Math.round(fps); result.frames = frames;
-    // Debug contract (cf. ForwardPlusRenderer::installDebugGlobals):
-    // main-pass drawCalls=3, triangles=16 (box 12 + quad 2 + ground 2);
-    // the shadow pass re-draws box+quad for depth only, not counted.
-    window.__lumen = { fps: Math.round(fps), drawCalls: 3, frame: frames, triangles: 16, shadow: true };
+    // Negative-control hook for scripts/integration-check.mjs: ?drop=ground
+    // skips the ground draw only; default path (no query) is unchanged.
+    if (new URLSearchParams(location.search).get('drop') !== 'ground') {
+      drawMesh(ground, [0,0,0], { baseColor: [0.25,0.28,0.22], metalness: 0.0, roughness: 0.95 });
+    }
+    // Drain queued GL errors: a half-drawn frame must fail the contract.
+    let glError = gl.NO_ERROR, nextError;
+    while ((nextError = gl.getError()) !== gl.NO_ERROR) {
+      if (glError === gl.NO_ERROR) glError = nextError;
+    }
+    const ok = glError === gl.NO_ERROR;
+    result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
+    result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
+    // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
+    // publish counted main-pass values every frame; shadow pass excluded.
+    window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
+      frame: frames, triangles: frameTriangles, ok, shadow: true,
+      error: ok ? null : 'GL error 0x' + glError.toString(16) };
     window.__lumenFps = Math.round(fps);
-    window.__lumenDrawCalls = 3;
+    window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
-    window.__lumenTriangles = 16;
+    window.__lumenTriangles = frameTriangles;
     if (frames === 30) {
       window.__lumenDemo__ = result;
       log('DEMO_JSON ' + JSON.stringify(result));
-      log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: 3, triangles: 16,
+      log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: frameDrawCalls,
+        triangles: frameTriangles, ok,
         budget: { desktopFps: 60, mobileFps: 30, maxDrawCalls: 100 },
         device: 'pending Brady manual run (desktop Chrome + iPhone)' }));
     }
     requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  if (setupError) {
+    window.__lumen = { fps: 0, drawCalls: 0, frame: 0, triangles: 0, ok: false, error: setupError };
+    window.__lumenFps = 0; window.__lumenDrawCalls = 0;
+    window.__lumenFrame = 0; window.__lumenTriangles = 0;
+    log('SETUP_ERROR ' + setupError);
+  } else {
+    requestAnimationFrame(frame);
+  }
+
+  // Context loss (#93): preventDefault so the context can be restored,
+  // stop the loop, publish ok:false; restored re-inits meshes (buffers
+  // are deleted with the context) and restarts the loop.
+  const canvas = document.querySelector('#gl');
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); contextLost = true;
+    window.__lumen = { fps: 0, drawCalls: 0, frame: frames, triangles: 0, ok: false, error: 'webglcontextlost' };
+    log('WEBGLCONTEXTLOST');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false; initMeshes();
+    gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
+    log('WEBGLCONTEXTRESTORED — meshes re-initialised');
+    requestAnimationFrame(frame);
+  });
 
   // Input: drag orbit, wheel dolly, arrows orbit, reset button.
   let drag = null;
-  const canvas = document.querySelector('#gl');
   canvas.addEventListener('pointerdown', e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -368,8 +488,9 @@ else {
   document.querySelector('#reset').addEventListener('click', () => {
     cam.distance = 5; cam.polar = Math.PI/2; cam.azimuth = 0; });
   document.querySelector('#tier1').addEventListener('click', async () => {
-    result.webgpu = 'navigator.gpu' in navigator ? 'present' : 'absent';
-    log('WEBGPU ' + result.webgpu);
+    const probe = await window.__lumenWebGPUProbe();
+    result.webgpu = probe.present ? 'present' : 'absent';
+    log('WEBGPU_JSON ' + JSON.stringify(probe));
   });
   log('READY webgl2=' + result.webgl2);
 }

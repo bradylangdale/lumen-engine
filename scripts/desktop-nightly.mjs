@@ -15,6 +15,7 @@
 //        [--min-frames N] [--timeout-ms N]
 import puppeteer from 'puppeteer-core';
 import { writeFileSync } from 'node:fs';
+import { launchOptions } from './harness.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -26,18 +27,7 @@ const out = opt('out', 'desktop-nightly.json');
 const minFrames = Number(opt('min-frames', '30'));
 const timeoutMs = Number(opt('timeout-ms', '60000'));
 
-const browser = await puppeteer.launch({
-  executablePath:
-    process.env.CHROME_PATH || 'google-chrome-stable',
-  headless: true,
-  args: [
-    '--no-sandbox',
-    '--disable-gpu',
-    '--use-angle=swiftshader',
-    '--enable-unsafe-swiftshader',
-    '--window-size=960,540',
-  ],
-});
+const browser = await puppeteer.launch(launchOptions('webgl2'));
 try {
   const page = await browser.newPage();
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
@@ -56,6 +46,8 @@ try {
     record.failures.push(`drawCalls=${lumen?.drawCalls} != 3`);
   if (!lumen || !(lumen.triangles === 16))
     record.failures.push(`triangles=${lumen?.triangles} != 16`);
+  if (!lumen || lumen.ok !== true)
+    record.failures.push(`ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
   record.ok = record.failures.length === 0;
   writeFileSync(out, JSON.stringify(record, null, 2) + '\n');
   console.log(JSON.stringify(record));

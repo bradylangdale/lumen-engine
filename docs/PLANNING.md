@@ -6,7 +6,7 @@
 > what is done, what is next, and what is missing without opening
 GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
-2026-12-24 17:57 CST by lumen-pm (sweep: PR #66/#67 merged — #57 nightly workflow and #46 browser demo page; both issues stay open pending a live nightly run and manual desktop Chrome + iPhone verification respectively).
+2026-12-25 02:33 CST by lumen-pm (sweep: testing overhaul filed — decision #86 + build issues #87–#90, #87 Ready; PR #85 PBR-box-visible head 7fcbab8 reviewer `Approved:`, PM holding final approval; PR #81 head e65c010 vision-check harness landed, PM opinion posted; PR #83 head e9b6f98 unchanged).
 
 ## How PM keeps this alive (the rule Brady enforced)
 
@@ -69,6 +69,42 @@ next Ready card). M1 closes only when #46 runs on desktop Chrome
 and iPhone smoke with a perf note recorded — merged PRs alone
 do not close the milestone (docs/PROJECT-MANAGEMENT.md:
 docs-only milestones don't exist).
+
+## Testing overhaul (filed 2026-12-25, Brady)
+
+Brady: the worker thought a PBR box was showing when it was one
+triangle, a version of that made it to `main`, and a broken branch
+passes CI. Root cause (verified in code): `apps/web/demo.html:321-325`
+publishes hardcoded `__lumen` literals (2/14 on `main`, 3/16 on PR
+#85 head) — `drawMesh()` calls `gl.drawElements` but nothing counts
+it, so `desktop-nightly` asserting those literals is a tautology.
+Unit tests (145 vitest) stop at `planFrame()` — no GL context, no
+shader compile, no pixel — and `demo.html` duplicates the renderer
+in raw WebGL2, so `pnpm test` cannot catch a broken demo. CI has no
+render job; nightly runs after the merge it should protect.
+
+Research (prior art): three.js `test/e2e/puppeteer.js` — Puppeteer +
+SwiftShader, golden images, <0.1% pixels over threshold 0.1;
+Vitest `toMatchScreenshot` + `pixelmatch`; `headless-gl` is WebGL1
+only (geometry tests, not a demo proof). No new driver: reuse
+`puppeteer-core` + SwiftShader + `pixelmatch`.
+
+| Issue | What | Priority | Depends on | Board |
+|---|---|---|---|---|
+| #86 decision: testing tiers + screenshot policy | Unit (vitest) / integration (headless Chrome) / visual (golden diff) tiers; screenshots on the PR, not in the repo (goldens under `tests/visual/golden/` only, `evidence/` git-ignored) | p1 | — (Brady) | Backlog |
+| #87 Truthful `__lumen` counters | Count real main-pass `drawElements`, shadow pass excluded, GL-error surfacing, grep-clean no literals, main 2/14 vs PR #85 3/16 reconciliation | p0 | — | **Ready** (dependency head) |
+| #88 Integration pixel test | `readPixels`: box warm-lit cluster, quad teal cluster, ground shadow contrast, coverage a single triangle cannot satisfy, negative control | p0 | #87 | Backlog |
+| #89 PR visual gate | Golden diff (`pixelmatch` 0.1, <0.1%), two-capture stability before first baseline, screenshot + diff posted in PR + artifacts | p0 | #88 | Backlog |
+| #90 Merge gate | Per-PR render job; `dev -> main` promotion gated on visual green; nightly = regression only | p1 | #89 | Backlog |
+
+Defaults carried in #87–#90 (puppeteer-core + SwiftShader +
+pixelmatch, screenshots on the PR, nightly regression only) so work
+starts without waiting on the #86 lock. Open PRs in flight: #85
+(head 7fcbab8, reviewer `Approved:`, PM holding final approval —
+#81/#83 rebase + retighten to 3/16 if #85 merges first, #46 manual
+desktop Chrome + iPhone perf note remains), #81 (head e65c010,
+local `vision-check` harness + evidence, PM opinion posted, real-
+device leg open), #83 (head e9b6f98, unchanged, PM opinion posted).
 
 ## Open questions for Brady
 
