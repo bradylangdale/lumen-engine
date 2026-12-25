@@ -132,6 +132,13 @@ async function run(browser, name, viewport) {
       entry.failures.push(`ground luminance range=${P.groundLumMin}-${P.groundLumMax} < 40 (no shadow contrast)`);
     if (P.groundShadowed < 10)
       entry.failures.push(`shadowed ground pixels=${P.groundShadowed} < 10`);
+    // #100 direction lock: the majority of ground must be LIT (p90 in the
+    // lit band, shadowed minority). Inverted shadow comparison gives
+    // p90 ~173 and ~95% shadowed, so both fail there.
+    if (P.groundLumP90 < 199)
+      entry.failures.push(`ground lit p90=${P.groundLumP90} < 199 (shadow inverted?)`);
+    if (P.ground > 0 && P.groundShadowed > P.ground * 0.1)
+      entry.failures.push(`shadowed ground=${P.groundShadowed} > 10% of ground=${P.ground} (shadow inverted?)`);
     if (P.nonBgPct <= 5) entry.failures.push(`non-background=${P.nonBgPct}% <= 5%`);
     // Top corners are clear colour; bottom corners sit on the ground plane.
     for (const k of ['tl', 'tr']) {

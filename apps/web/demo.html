@@ -223,12 +223,16 @@ else {
       float shadow = 1.0;
       if (all(lessThan(abs(sClip.xy), vec2(1.0))) && all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0)))) {
         float texel = 1.0 / 1024.0;
-        float d = sClip.z * 0.5 + 0.5 + 0.003; // +bias: nearer than stored = lit
+        float d = sClip.z * 0.5 + 0.5; // fragment depth, 0 near .. 1 far
         float lit = 0.0;
-        lit += step(texture2D(shadowMap, suv + vec2(-texel, -texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(texel, -texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(-texel, texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(texel, texel)).r, d);
+        // Lit iff the stored occluder is at or behind the fragment
+        // (stored >= d - bias): an unoccluded fragment reads the clear
+        // value 1.0 and is lit; a fragment behind an occluder is dark.
+        // (step(edge, x) is 1 iff x >= edge.)
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(-texel, -texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(texel, -texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(-texel, texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(texel, texel)).r);
         shadow = lit * 0.25;
       }
       vec3 keyDir = normalize(keyLightPos - vWorld);
