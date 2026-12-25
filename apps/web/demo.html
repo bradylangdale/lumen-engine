@@ -319,22 +319,6 @@ else {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
   }
 
-  function translation(offset) {
-    const model = new Float32Array(16); model[15] = 1;
-    model[0]=model[5]=model[10]=1;
-    model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
-    return model;
-  }
-  function drawShadowMesh(mesh, offset) {
-    const dPos = gl.getAttribLocation(depthProg, 'position');
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
-    gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(dPos);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
-    gl.uniformMatrix4fv(dModel, false, translation(offset));
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
-  }
-
   gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
   let frames = 0, lastT = performance.now(), fps = 0;
   function frame() {
