@@ -6,7 +6,7 @@
 > what is done, what is next, and what is missing without opening
 GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
-2026-12-25 06:44 CST by lumen-pm (sweep: #100 triaged p0 M1 Core (shadow-inversion + iPhone box invisibility, Board Backlog); PR #101 shadow un-invert head 1e38a6b reviewer `Approved:` + CI green, PM opinion meets standards, binary-approved as `bradylangdale` (`reviewDecision=APPROVED`, Board Review) — #100 stays open for real-device/WebGPU legs; PR #81 head 6bbf980 PM opinion does not meet yet — vision-check still asserts 2/14 vs 3/16 scene, no reviewer verdict on this head; PR #99 head 86f4a3d reviewer blocked (goldens stale, desktop 0.330328 / phone 0.126751); PR #83 head d9dd2bd reviewer `Approved:` + CI green, PM holding on #82 real-device iPhone leg only).
+2026-12-25 07:24 CST by lumen-pm (sweep: PR #102 docs sweep merged 13:22Z, Board → Done; PR #99 head 32e1b94 reviewer `Approved:` + CI green, visual-gate desktop + phone both PASS diff 0.000000 (phone #gl-element capture fixed HUD drift, golden re-seeded two-capture stability 0) — PM opinion meets standards on #89 acceptance, binary-approved as `bradylangdale` (`reviewDecision=APPROVED`); PR #81 head 95b5ea4 reviewer `Approved:` (13:00Z, confirmed 13:08Z/13:23Z) + CI green, PM opinion narrowed to the real-device leg only (physical phone, Chrome Android + second mobile browser, counters labelled real-device) — no binary approval yet; PR #83 head d9dd2bd reviewer `Approved:` + CI green, PM opinion does not meet yet on #82 real-device iPhone leg only; all open issues already triaged with labels/milestone, no untriaged cards).
 
 ## How PM keeps this alive (the rule Brady enforced)
 
