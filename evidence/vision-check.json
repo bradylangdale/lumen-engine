@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-25T12:58:45.398Z",
+  "when": "2026-12-25T17:14:43.574Z",
   "base": "http://127.0.0.1:8000",
   "minFrames": 30,
   "results": [
@@ -14,7 +14,7 @@
       "failures": [],
       "evidence": {
         "lumen": {
-          "fps": 60,
+          "fps": 63,
           "drawCalls": 3,
           "frame": 30,
           "triangles": 16,
@@ -23,12 +23,12 @@
           "error": null
         },
         "demo": {
-          "when": "2026-12-25T12:58:44.036Z",
+          "when": "2026-12-25T17:14:42.226Z",
           "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
           "webgl2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
           "webgpu": null,
           "drawCalls": 3,
-          "fps": 60,
+          "fps": 63,
           "frames": 30,
           "triangles": 16,
           "ok": true
@@ -45,7 +45,7 @@
         },
         "dpr": 1,
         "backendText": "",
-        "outTail": "10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\",\"webgl2\":\"WebGL 2.0 (OpenGL ES 3.0 Chromium)\",\"webgpu\":null,\"drawCalls\":3,\"fps\":60,\"frames\":30,\"triangles\":16,\"ok\":true}\nPERF_JSON {\"fps\":60,\"drawCalls\":3,\"triangles\":16,\"ok\":true,\"budget\":{\"desktopFps\":60,\"mobileFps\":30,\"maxDrawCalls\":100},\"device\":\"pending Brady manual run (desktop Chrome + iPhone)\"}",
+        "outTail": "10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\",\"webgl2\":\"WebGL 2.0 (OpenGL ES 3.0 Chromium)\",\"webgpu\":null,\"drawCalls\":3,\"fps\":63,\"frames\":30,\"triangles\":16,\"ok\":true}\nPERF_JSON {\"fps\":63,\"drawCalls\":3,\"triangles\":16,\"ok\":true,\"budget\":{\"desktopFps\":60,\"mobileFps\":30,\"maxDrawCalls\":100},\"device\":\"pending Brady manual run (desktop Chrome + iPhone)\"}",
         "label": "headless SwiftShader emulation, not a real device"
       },
       "screenshot": "evidence\\demo-desktop.png"
@@ -64,7 +64,7 @@
       "failures": [],
       "evidence": {
         "lumen": {
-          "fps": 58,
+          "fps": 59,
           "drawCalls": 3,
           "frame": 30,
           "triangles": 16,
@@ -73,12 +73,12 @@
           "error": null
         },
         "demo": {
-          "when": "2026-12-25T12:58:44.697Z",
+          "when": "2026-12-25T17:14:42.881Z",
           "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
           "webgl2": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
           "webgpu": null,
           "drawCalls": 3,
-          "fps": 58,
+          "fps": 59,
           "frames": 30,
           "triangles": 16,
           "ok": true
@@ -95,7 +95,7 @@
         },
         "dpr": 2,
         "backendText": "",
-        "outTail": "10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\",\"webgl2\":\"WebGL 2.0 (OpenGL ES 3.0 Chromium)\",\"webgpu\":null,\"drawCalls\":3,\"fps\":58,\"frames\":30,\"triangles\":16,\"ok\":true}\nPERF_JSON {\"fps\":58,\"drawCalls\":3,\"triangles\":16,\"ok\":true,\"budget\":{\"desktopFps\":60,\"mobileFps\":30,\"maxDrawCalls\":100},\"device\":\"pending Brady manual run (desktop Chrome + iPhone)\"}",
+        "outTail": "10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36\",\"webgl2\":\"WebGL 2.0 (OpenGL ES 3.0 Chromium)\",\"webgpu\":null,\"drawCalls\":3,\"fps\":59,\"frames\":30,\"triangles\":16,\"ok\":true}\nPERF_JSON {\"fps\":59,\"drawCalls\":3,\"triangles\":16,\"ok\":true,\"budget\":{\"desktopFps\":60,\"mobileFps\":30,\"maxDrawCalls\":100},\"device\":\"pending Brady manual run (desktop Chrome + iPhone)\"}",
         "label": "headless SwiftShader emulation, not a real device"
       },
       "screenshot": "evidence\\demo-phone.png"
