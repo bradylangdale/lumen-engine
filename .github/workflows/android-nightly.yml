@@ -11,6 +11,13 @@ on:
     - cron: "0 3 * * *"
   workflow_dispatch:
 
+# The failure-issue step below needs issues: write — the default
+# GITHUB_TOKEN (contents: read only) got HTTP 403 on `gh label create`
+# in run 51690841288, so no failure issue was ever created.
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   android-emulator:
     runs-on: ubuntu-latest
@@ -19,16 +26,22 @@ jobs:
       - uses: actions/checkout@v4
 
       # KVM device permissions (reactivecircus/android-emulator-runner
-      # docs): grant the runner user access to /dev/kvm, then re-login
-      # is unnecessary because the action runs in the same shell env
-      # after this step via the udev rule + group add below.
+      # docs): MODE 0666 + static_node makes /dev/kvm accessible to
+      # the already-running shell — no re-login/group needed.
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0660"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload
-          sudo udevadm trigger --name-match=99-kvm.rules
-          sudo adduser "$USER" kvm || true
-          sudo -s ENV="PATH=$PATH" bash -c 'ls -l /dev/kvm || true'
+          # Official reactivecircus snippet: MODE 0666 + static_node so
+          # /dev/kvm is accessible to the already-running shell (a
+          # 0660/group-add rule never applied — the emulator-runner
+          # child process kept running in the pre-adduser session, so
+          # auto-detection disabled hw accel and -accel off died with
+          # "Software CPU emulation (-accel off) is not supported"
+          # unless ANDROID_I_WANT_MY_TCG=yes, see emulator step).
+          sudo modprobe kvm || true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match='kvm' || true
+          ls -l /dev/kvm || true
 
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
@@ -45,32 +58,30 @@ jobs:
 
       - name: Android emulator — probe + demo
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # Fallback when auto-detection disables hw accel (-accel off):
+          # standard runners often expose no /dev/kvm, and -accel off
+          # without this is fatal in emulator 37 (run 51693505794).
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 34
           arch: x86_64
           target: google_apis
           profile: pixel
           disable-animations: true
-          disable-network: false
-          emulator-options: "-no-window -gpu swiftshader -no-audio -no-boot-animation"
+          # -no-boot-anim is the current flag; -no-boot-animation is
+          # rejected as unknown by emulator 37.3.10 (run 51691395645:
+          # emulator exited instantly, boot timeout burned 600s).
+          emulator-options: "-no-window -gpu swiftshader -no-audio -no-boot-anim"
+          # Chrome component is com.android.chrome/...Main (not
+          # com.google.android.apps.chrome/.main.Main — result -92,
+          # run 51697153947). gfxinfo uses the same package.
+          # One physical line: android-emulator-runner executes the
+          # script line-by-line via separate `sh -c` calls, so a
+          # multi-line function definition dies with
+          # "end of file unexpected (expecting \"}\")" (run 51695707951).
           script: |
-            set -eux
-            adb wait-for-device
-            adb shell input keyevent 3 || true
-            open_page() {
-              adb shell am start -a android.intent.action.VIEW \
-                -d "http://10.0.2.2:8000/$1" \
-                -t "text/html" \
-                com.google.android.apps.chrome/com.google.android.apps.chrome.main.Main || true
-              sleep 25
-              adb shell screencap -p > "$2"
-              adb shell dumpsys gfxinfo com.google.android.apps.chrome > "$3" || true
-            }
-            open_page spikes/m0/index.html nightly-probe.png nightly-probe-gfxinfo.txt
-            open_page apps/web/demo.html nightly-demo.png nightly-demo-gfxinfo.txt
-            adb logcat -d > nightly-logcat.txt || true
-            test -s nightly-probe.png
-            test -s nightly-demo.png
+            set -eux; adb wait-for-device; adb shell input keyevent 3 || true; open_page() { adb shell am start -a android.intent.action.VIEW -d "http://10.0.2.2:8000/$1" -t "text/html" com.android.chrome/com.google.android.apps.chrome.Main || true; sleep 25; adb shell screencap -p > "$2"; adb shell dumpsys gfxinfo com.android.chrome > "$3" || true; }; open_page spikes/m0/index.html nightly-probe.png nightly-probe-gfxinfo.txt; open_page apps/web/demo.html nightly-demo.png nightly-demo-gfxinfo.txt; adb logcat -d > nightly-logcat.txt || true; test -s nightly-probe.png; test -s nightly-demo.png
 
       # fps/draw-call assertion (#57 acceptance): parse the gfxinfo dumps
       # into nightly-fps-drawcalls.log; fails the job if either page

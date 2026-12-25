@@ -67,8 +67,9 @@ Separate from `ci.yml`: nightly `cron: "0 3 * * *"` + manual
 |---|---|
 | API level | 34 (Android 14) |
 | AVD | `reactivecircus/android-emulator-runner@v2`, `arch: x86_64`, `target: google_apis`, `profile: pixel`, animations disabled |
-| GPU | SwiftShader (`-gpu swiftshader`, `-no-window`) |
-| KVM | Enabled via udev rule `99-kvm.rules` (`KERNEL=="kvm", GROUP="kvm", MODE="0660"`) + `kvm` group membership |
+| GPU | SwiftShader (`-gpu swiftshader`, `-no-window`, `-no-boot-anim` — the long form `-no-boot-animation` is unknown to emulator 37) |
+| KVM | Official reactivecircus snippet: `99-kvm4all.rules` (`KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"`) + `udevadm control --reload-rules` + `trigger --name-match='kvm'`. A 0660/group-add rule never applied (child shell pre-dates the adduser), so auto-detection disabled hw accel; `ANDROID_I_WANT_MY_TCG=yes` on the emulator step is the fallback when a standard runner exposes no `/dev/kvm` |
+| Permissions | Top-level `contents: read` + `issues: write` — the default `GITHUB_TOKEN` is read-only, so the failure-issue step got HTTP 403 on `gh label create` in the first live run (51690841288) |
 | Pages | `spikes/m0/index.html` (capability probe) and `apps/web/demo.html` (M1 smoke demo), served from the runner host via `python3 -m http.server` and opened in the emulator's Chrome via the host alias `10.0.2.2:8000` |
 | Proof | Non-empty `screencap` PNG per page (workflow fails on empty/missing capture), plus `dumpsys gfxinfo` and `logcat` dumps, uploaded as the `android-nightly` artifact (14-day retention) |
 | Assertion | `scripts/nightly-assert.py` parses both gfxinfo dumps into `nightly-fps-drawcalls.log` (frames, 90th-percentile frame time → fps, `Draw calls` when the build reports it) and fails the job unless both pages rendered frames>0 and fps>0. The demo page's `window.__lumen*__` contract (fps/drawCalls every frame, DEMO_JSON/PERF_JSON at frame 30) is verified headless in #67; in the emulator the gfxinfo counters are the adb-visible proxy for the same rAF loop. |
