@@ -117,7 +117,7 @@ try {
         await page.waitForFunction(() => !!window.__lumenTriangle__, { timeout: timeoutMs });
         data = await page.evaluate(() => window.__lumenTriangle__);
         if (data.webgl2?.ok !== true) entry.failures.push(`webgl2.ok=${data.webgl2?.ok} error=${data.webgl2?.error}`);
-        if (typeof data.webgpu?.ok !== 'boolean') entry.failures.push(`webgpu.ok missing (error=${data.webgpu?.error})`);
+        if (data.webgpu?.ok !== true) entry.failures.push(`webgpu.ok=${data.webgpu?.ok} error=${data.webgpu?.error}`);
         entry.evidence = data;
       } else if (name === 'index') {
         await page.waitForFunction(() => !!window.__lumenCapabilities__, { timeout: timeoutMs });
