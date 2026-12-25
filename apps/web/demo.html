@@ -58,19 +58,25 @@ function boxGeometry(hx, hy, hz) {
   return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
 }
 // glTF fixture quad (pbr-quad.gltf): two triangles facing +Z.
+// Interleaved position+normal per vertex (stride 24, normal at offset 12) —
+// same layout as boxGeometry()/drawMesh(). A positions-then-normals packing
+// decoded v1/v2/v3 as (1,1,0)/(0,0,1)/(0,0,1): one degenerate triangle and
+// a diagonal sliver instead of the quad (PR #85 head 7fcbab8 bug).
 const quadPositions = new Float32Array([
-  -1,-1,0,  1,-1,0,  1,1,0,  -1,1,0,
-  0,0,1,    0,0,1,   0,0,1,   0,0,1,
+  -1,-1,0,  0,0,1,   1,-1,0,  0,0,1,   1,1,0,  0,0,1,   -1,1,0,  0,0,1,
 ]);
 const quadIndices = new Uint32Array([0,1,2, 0,2,3]);
 
 // Ground plane (XZ quad at y=-1.2, normal +Y) receiving the key light's
-// shadow; half-extent 6 covers the orbit view from distance 5.
+// shadow; half-extent 6 covers the orbit view from distance 5. Same
+// interleaved layout as the quad/box — the packed form decoded v1/v2/v3
+// as (6,-1.2,6)/(0,1,0)/(0,1,0): a giant slanted triangle from the ground
+// corners to (0,1,0) that covered the quad and box. Indices wind CCW
+// from above (+Y front face).
 const groundPositions = new Float32Array([
-  -6, -1.2, -6,  6, -1.2, -6,  6, -1.2, 6,  -6, -1.2, 6,
-  0, 1, 0,  0, 1, 0,  0, 1, 0,  0, 1, 0,
+  -6,-1.2,-6,  0,1,0,   6,-1.2,-6,  0,1,0,   6,-1.2,6,  0,1,0,   -6,-1.2,6,  0,1,0,
 ]);
-const groundIndices = new Uint32Array([0,1,2, 0,2,3]);
+const groundIndices = new Uint32Array([0,2,1, 0,3,2]);
 
 // ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
 const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
