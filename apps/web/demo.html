@@ -337,8 +337,9 @@ else {
   addEventListener('resize', fitCanvas);
 
   gl.enable(gl.DEPTH_TEST);
-  let frames = 0, lastT = performance.now(), fps = 0;
+  let frames = 0, lastT = performance.now(), fps = 0, contextLost = false;
   function frame() {
+    if (contextLost) return; // halted on webglcontextlost; restored restarts
     const now = performance.now();
     if (frames > 0 && now > lastT) fps = 1000 / (now - lastT);
     lastT = now; frames++;
@@ -404,13 +405,28 @@ else {
     requestAnimationFrame(frame);
   }
 
+  // Context loss (#93): preventDefault so the context can be restored,
+  // stop the loop, publish ok:false; restored re-inits meshes (buffers
+  // are deleted with the context) and restarts the loop.
+  const canvas = document.querySelector('#gl');
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); contextLost = true;
+    window.__lumen = { fps: 0, drawCalls: 0, frame: frames, triangles: 0, ok: false, error: 'webglcontextlost' };
+    log('WEBGLCONTEXTLOST');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false; initMeshes();
+    gl.enable(gl.DEPTH_TEST); fitCanvas();
+    log('WEBGLCONTEXTRESTORED — meshes re-initialised');
+    requestAnimationFrame(frame);
+  });
+
   // Input: single-pointer drag orbits, two-pointer pinch dollies,
   // wheel dollies, arrows orbit, reset button. Pointer Events cover
   // mouse and touch alike (#79 mobile leg); touch-action:none on the
   // canvas keeps the browser from stealing gestures.
   const pointers = new Map();
   let drag = null, pinchDist = 0;
-  const canvas = document.querySelector('#gl');
   const pinchDistance = () => {
     const [a, b] = [...pointers.values()];
     return Math.hypot(a.x - b.x, a.y - b.y);
