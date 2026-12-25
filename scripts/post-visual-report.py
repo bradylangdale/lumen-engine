@@ -139,8 +139,17 @@ def post_comment(repo, pr, body, token):
                  "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as e:
+        # Surface the API's own message — a bare 422 hides whether the
+        # body was too long, invalid markdown, or an auth issue.
+        try:
+            detail = e.read().decode()
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"post_comment HTTP {e.code}: {detail}") from e
 
 
 def main():

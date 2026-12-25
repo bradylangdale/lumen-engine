@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       pull-requests: write
+      contents: write # release-asset upload for screenshots (post-visual-report.py)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
