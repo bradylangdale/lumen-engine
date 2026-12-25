@@ -326,10 +326,14 @@ else {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     return { vbo, ibo, count: indices.length };
   }
-  const boxGeo = boxGeometry(0.5, 0.5, 0.5);
-  const box = makeBuffers(boxGeo.positions, boxGeo.indices);
-  const quad = makeBuffers(quadPositions, quadIndices);
-  const ground = makeBuffers(groundPositions, groundIndices);
+  function initMeshes() {
+    const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+    box = makeBuffers(boxGeo.positions, boxGeo.indices);
+    quad = makeBuffers(quadPositions, quadIndices);
+    ground = makeBuffers(groundPositions, groundIndices);
+  }
+  let box, quad, ground;
+  initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
 
