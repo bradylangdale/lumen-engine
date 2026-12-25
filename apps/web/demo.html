@@ -8,15 +8,21 @@
      window.__lumen / __lumenFps / __lumenDrawCalls / __lumenFrame /
      __lumenTriangles (debug contract, cf. ForwardPlusRenderer), plus
      window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
-     at frame 30. -->
+     at frame 30. Backend truth (#82): this page renders Tier 0 WebGL2
+     only; on load it probes WebGPU with requestAdapter() (same attempts
+     as spikes/m0/index.html #2) and reports present / adapter / no-adapter
+     in #backend, __lumen.webgpuProbe and __lumenDemo__. "No WebGPU" on
+     iPhone Chrome (WebKit, no navigator.gpu) is the expected Tier 0
+     fallback, not a failure — WebGL2 still renders the scene. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
-<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}#backend{padding:.5rem 1rem;border-radius:6px;background:#123;color:#cde;font:13px/1.5 system-ui}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
 <p>Primitive PBR box + glTF quad (fixture geometry), forward+ with depth
 pre-pass on Tier 0 (WebGL2), ACES tonemap baked into the fragment shader,
 8 clustered point lights (#44/#61) and a uniform HDR env term (#42).
 Drag to orbit, wheel to dolly, arrow keys orbit. HUD shows draw calls / fps.</p>
+<p id="backend">Backend: probing WebGPU…</p>
 <canvas id="gl" width="960" height="540"></canvas>
 <button id="tier1">WebGPU (Tier 1) available?</button>
 <button id="reset">Reset camera</button>
@@ -25,7 +31,47 @@ Drag to orbit, wheel to dolly, arrow keys orbit. HUD shows draw calls / fps.</p>
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
 const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
-  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0 };
+  webgl2: null, webgpu: null, webgpuProbe: null, backend: 'webgl2',
+  pixelCheck: null, drawCalls: 0, fps: 0, frames: 0 };
+
+// WebGPU probe (#82): same requestAdapter attempts as spikes/m0/index.html
+// (#2). Presence alone ('gpu' in navigator) is not availability — an
+// adapter must actually be returned. Runs async so it never blocks the
+// WebGL2 render loop; the result lands in #backend / __lumenDemo__ /
+// __lumen.webgpuProbe whenever it resolves.
+async function probeWebGPU() {
+  const probe = { present: 'gpu' in navigator, adapter: null, adapterOptions: null,
+                  description: '', isFallbackAdapter: null, error: null };
+  if (!probe.present) { probe.adapter = 'absent'; }
+  else {
+    for (const opts of [{}, { powerPreference: 'high-performance' },
+                        { powerPreference: 'high-performance', forceFallbackAdapter: true },
+                        { type: 'cpu' }]) {
+      let adapter = null;
+      try { adapter = await navigator.gpu.requestAdapter(opts); } catch (e) { probe.error = String(e && e.message || e); }
+      if (adapter) {
+        probe.adapter = 'ok'; probe.adapterOptions = opts;
+        probe.description = adapter.description || '';
+        probe.isFallbackAdapter = adapter.isFallbackAdapter ?? null;
+        break;
+      }
+    }
+    if (!probe.adapter) probe.adapter = 'none';
+  }
+  result.webgpuProbe = probe;
+  result.webgpu = probe.present
+    ? (probe.adapter === 'ok' ? 'adapter-ok' : `present, no adapter (${probe.adapter})`)
+    : 'absent';
+  const banner = document.querySelector('#backend');
+  if (banner) banner.textContent =
+    `Backend: WebGL2 (Tier 0) rendering. WebGPU: ${result.webgpu}` +
+    (probe.description ? ` — ${probe.description}` : '') +
+    (probe.isFallbackAdapter ? ' (fallback adapter)' : '') +
+    '. WebGL2 is the proven fallback; WebGPU rendering is Tier 1 (#43/#46).';
+  if (window.__lumenDemo__) window.__lumenDemo__ = result;
+  log('WEBGPU_PROBE ' + JSON.stringify(probe));
+  return probe;
+}
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
 function boxGeometry(hx, hy, hz) {
@@ -204,9 +250,26 @@ else {
     drawMesh(box, [0,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.4 });
     drawMesh(quad, [1.6,0,0], { baseColor: [0.8,0.2,0.2], metalness: 0.9, roughness: 0.3 });
     result.drawCalls = 2; result.fps = Math.round(fps); result.frames = frames;
+    if (frames === 1) {
+      // Pixel proof (#82): preserveDrawingBuffer:true, so readPixels
+      // after the draw still sees the frame. Centre (480,270) must be
+      // the lit box (red-dominant), corner (10,10, from bottom-left
+      // origin) the dark-blue clear — not a blank/black canvas.
+      try {
+        const read = (x, y) => { const b = new Uint8Array(4);
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b]; };
+        const centre = read(480, 270), corner = read(10, 10);
+        result.pixelCheck = { centre, corner,
+          ok: centre[0] > 60 && centre[0] > centre[1] && centre[0] > centre[2] &&
+              corner[0] < 60 && corner[1] < 80 && corner[2] > 10 };
+        window.__lumenPixelCheck = result.pixelCheck;
+      } catch (e) { result.pixelCheck = { error: String(e) }; }
+    }
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish every frame; box 12 + quad 2 = 14 triangles.
-    window.__lumen = { fps: Math.round(fps), drawCalls: 2, frame: frames, triangles: 14 };
+    window.__lumen = { fps: Math.round(fps), drawCalls: 2, frame: frames, triangles: 14,
+                       backend: 'webgl2', webgpuProbe: result.webgpuProbe,
+                       pixelCheck: result.pixelCheck };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = 2;
     window.__lumenFrame = frames;
@@ -246,9 +309,10 @@ else {
   document.querySelector('#reset').addEventListener('click', () => {
     cam.distance = 5; cam.polar = Math.PI/2; cam.azimuth = 0; });
   document.querySelector('#tier1').addEventListener('click', async () => {
-    result.webgpu = 'navigator.gpu' in navigator ? 'present' : 'absent';
-    log('WEBGPU ' + result.webgpu);
+    const probe = await probeWebGPU();
+    log('WEBGPU ' + (probe.adapter === 'ok' ? 'adapter-ok' : result.webgpu));
   });
+  probeWebGPU(); // auto-report on load, not only on button click (#82)
   log('READY webgl2=' + result.webgl2);
 }
 </script>

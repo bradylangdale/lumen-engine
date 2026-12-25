@@ -1,0 +1,48 @@
+name: Demo check
+# #82: every M0/M1 demo page executed headlessly (SwiftShader) and
+# asserted against its own __lumen*__ contract, with screenshots.
+# demo.html additionally proves the backend-truth fix: resolved
+# webgpuProbe, pixelCheck.ok, #backend names WebGL2 (Tier 0).
+# SwiftShader-backed — availability/regression gate, not a real-GPU
+# or real-phone perf gate (desktop Chrome + iPhone manual record
+# still closes #46; PR #81 carries the responsive/mobile leg).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  demo-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      # Runner ships google-chrome-stable; puppeteer-core drives it
+      # over CDP (no browser download, no repo dependency).
+      - name: Install puppeteer-core
+        run: npm install --no-save --no-package-lock puppeteer-core
+      - name: Start static file server
+        run: |
+          nohup python3 -m http.server 8000 --bind 127.0.0.1 >/tmp/http-server.log 2>&1 &
+          sleep 2
+          curl -fsS http://127.0.0.1:8000/apps/web/demo.html >/dev/null
+          curl -fsS http://127.0.0.1:8000/spikes/m0/index.html >/dev/null
+      - name: Demo check (all pages)
+        run: |
+          node scripts/demo-check.mjs --all --out demo-check.json
+          cat demo-check.json
+      - name: Upload demo-check artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-check
+          path: |
+            demo-check.json
+            demo-check/*.png
+          if-no-files-found: warn
+          retention-days: 14
