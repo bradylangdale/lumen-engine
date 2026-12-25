@@ -91,14 +91,53 @@ opens/updates one `[nightly] Desktop headless failure` issue
 nightly — availability/regression only; the manual desktop Chrome
 + iPhone record still closes #46.
 
+## Merge gate — gate order: unit → integration → visual → nightly
+
+Gate order for every PR, in this order:
+
+1. **Unit** — `check` job in `ci.yml`: `pnpm lint`, `pnpm typecheck`,
+   `pnpm test`, `node --test scripts/harness.test.mjs`. Proves the
+   plan/geometry/shader-string level only — no GL, no pixels.
+2. **Integration (render job)** — `integration` job in `ci.yml`:
+   `scripts/integration-check.mjs` drives `apps/web/demo.html` in
+   headless Chrome (SwiftShader, `preserveDrawingBuffer`) to
+   `__lumenFrame >= 30` on desktop and phone-emulated viewports,
+   then asserts real `readPixels`: warm box cluster, teal quad
+   cluster, lit-vs-shadowed ground contrast, `__lumen.shadow ===
+   true`, > 5% non-background coverage, clear-colour corners, and
+   a determinism re-run. This is the per-PR render job — a PR that
+   draws one triangle fails here even if `check` is green.
+3. **Visual** — `visual-gate` job in `visual.yml` (PR #99, #89):
+   golden screenshot diff (desktop 960x540 + phone 390x844 DPR 2,
+   pixelmatch `threshold: 0.1`, diff ratio < 0.1%) on visual-change
+   PRs, posting the actual/diff images as a PR comment. Runs on
+   `pull_request` only, never nightly-only.
+4. **Nightly** — `desktop-nightly.yml` + `android-nightly.yml` on
+   `dev`, schedule only. Regression/availability only: a green
+   nightly does not merge anything; a red nightly opens/updates
+   one `priority:p1` nightly issue.
+
+Merge rule (#90): a PR merges only on reviewer `Approved:` +
+PM final approval (`gh pr review --approve` as `bradylangdale`,
+or Brady `APPROVED` when PM was unsure) **+ green `integration`
+(+ `visual-gate` for visual changes)**. "CI green" alone is never
+approval. `main` is branch-protected — no direct pushes; PRs land
+on `dev` first and promote via the gated `dev -> main` PR below.
+
 ## dev → main promotion
 
 PRs land on `dev` first (`ci.yml` gates both `main` and `dev`).
 Both nightly workflows check out `dev`. On a green desktop
-nightly, `desktop-nightly.yml` opens/updates a `dev -> main`
-promotion PR (author: agent, reviewer: Brady — never self-merge);
-`main` only advances via that promotion, so a red nightly holds
-`dev` off `main` until the `priority:p1` failure issue is fixed.
+nightly, `desktop-nightly.yml` first runs the merge-gate step:
+the latest `CI` run and the latest `Visual gate` run on `dev`
+must both be `success` (a missing run blocks promotion too —
+no visual run yet means the visual gate, PR #99, has not landed
+on `dev`). Only then does it open/update a `dev -> main`
+promotion PR (author: agent, reviewer: Brady — never self-merge),
+linking both gate runs in the body; a failing gate blocks the
+promotion instead of opening it. `main` only advances via that
+promotion, so a red nightly holds `dev` off `main` until the
+`priority:p1` failure issue is fixed.
 
 What it proves: emulator availability, Chrome/WebGL2 (and WebGPU
 where the emulator exposes it) context creation, and that both
