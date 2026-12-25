@@ -48,6 +48,33 @@ jobs:
           node scripts/demo-check.mjs --url http://127.0.0.1:8000/apps/web/demo.html --profile webgpu-vulkan --out demo-check.json
           cat demo-check.json
 
+  integration:
+    runs-on: ubuntu-latest
+    # #88: readPixels pixel gate — box + quad + ground + shadow, desktop
+    # 1280x800 and phone 390x844 DPR 2, plus a determinism re-run.
+    # Same puppeteer-core / SwiftShader driver as desktop-nightly; the
+    # script serves the repo itself, so no http.server step is needed.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock puppeteer-core
+      - run: |
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+          which google-chrome-stable && google-chrome-stable --version
+      - run: |
+          node scripts/integration-check.mjs --out integration-check.json --screenshot-dir integration-check-artifacts
+          cat integration-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-check
+          path: |
+            integration-check.json
+            integration-check-artifacts/
+
   docs:
     runs-on: ubuntu-latest
     steps:
