@@ -426,21 +426,41 @@ else {
     model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
     return model;
   }
-  function drawShadowMesh(mesh, offset) {
+  function drawShadowMesh(mesh, offset, phasePrefix = 'shadow') {
     // The depth program declares only `position`. Disable every attrib
     // array first: `normal` stays enabled from the previous main draw,
     // and if the main program's `position` location differs from the
     // depth program's, both would be enabled with stale pointers — a
     // second Apple-only variable in the shadow pass (aNor alone was
     // not enough on d7f5354). Then set/enable only dPos.
+    // Sub-phase bisect (#113, Brady 8076936787: renderbuffer head
+    // a5ba210 still 0x502 at `shadow-box`, shadow-clear clean): drain
+    // getError() between individual calls and return the first
+    // {code, phase} so the next iPhone paste names bindBuffer vs
+    // vertexAttribPointer vs drawElements instead of lumping them.
+    let firstSubErr = null;
+    const subDrain = (sub) => {
+      let e;
+      while ((e = gl.getError()) !== gl.NO_ERROR) {
+        if (!firstSubErr) firstSubErr = { code: e, phase: `${phasePrefix}:${sub}` };
+      }
+    };
     const maxAttribs = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
     for (let i = 0; i < maxAttribs; i++) gl.disableVertexAttribArray(i);
+    subDrain('disable-attribs');
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+    subDrain('bindBuffer');
     gl.vertexAttribPointer(dPos, 3, gl.FLOAT, false, 24, 0);
+    subDrain('vertexAttribPointer');
     gl.enableVertexAttribArray(dPos);
+    subDrain('enableVertexAttribArray');
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    subDrain('bindIndexBuffer');
     gl.uniformMatrix4fv(dModel, false, translation(offset));
+    subDrain('uniform');
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    subDrain('drawElements');
+    return firstSubErr;
   }
 
   // Responsive drawing buffer (#100): size to the CSS layout box (CSS caps
@@ -495,9 +515,11 @@ else {
     drain('shadow-clear');
     gl.useProgram(depthProg);
     gl.uniformMatrix4fv(dShadowVP, false, shadowVP);
-    drawShadowMesh(box, [0,0,0]);
+    const boxErr = drawShadowMesh(box, [0,0,0], 'shadow-box');
+    if (boxErr && !firstErr) firstErr = boxErr;
     drain('shadow-box');
-    drawShadowMesh(quad, [1.6,0,0]);
+    const quadErr = drawShadowMesh(quad, [1.6,0,0], 'shadow-quad');
+    if (quadErr && !firstErr) firstErr = quadErr;
     drain('shadow-quad');
     // Blit the depth renderbuffer into the samplable shadow texture.
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, shadowFbo);
