@@ -58,7 +58,7 @@ runtime dependency), SCOPE perf budget above.
 | #43 M1-5 forward+ skeleton | Single pass + mobile depth pre-pass | p0 | #39, #41 | Done (#53) |
 | #44 M1-6 clustered light culling | Compute (WebGPU) + CPU texture (WebGL2, ≤23/batch) | p1 | #43 | Done (#60 merged, #44 closed) |
 | #45 M1-7 orbit camera + unified input | Pointer Events, damping, touch pinch | p1 | #39 only | Done (#58) |
-| #46 M1-8 smoke demo + CI | The M1 gate: one page proving the exit criterion | p0 | #39–#45 | **In Progress** (browser demo page merged #67; manual desktop Chrome + iPhone verification + perf note remain) |
+| #46 M1-8 smoke demo + CI | The M1 gate: one page proving the exit criterion | p0 | #39–#45 | **In Progress** (browser demo page merged #67; desktop nightly on `dev` merged #73 02:06Z — failures → priority:p1 issues, green → dev→main promotion; homepage/demos/API docs merged #74 02:10Z; #51 decision docs merged #75 02:06Z; manual desktop Chrome + iPhone verification + perf note remain) |
 | #61 WebGPU cluster fill pass + >1-cluster demo scene | Follow-up from reviewer verdict on PR #60 (count-only WebGPU path) | p1 | PR #60 | Done (closed on #60/#64 merge) |
 | #51 / #57 device / emulator testing | Real devices backlogged; nightly Android emulator availability | p2 | #46 sign-off | #51 Done (decision recorded 2026-12-24; #46 acceptance updated to iPhone smoke + emulator availability); #57 Done (PR #69 merged, live runs green 51698264128 / 51700704055) |
 
