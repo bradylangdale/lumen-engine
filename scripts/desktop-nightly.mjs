@@ -56,6 +56,8 @@ try {
     record.failures.push(`drawCalls=${lumen?.drawCalls} != 3`);
   if (!lumen || !(lumen.triangles === 16))
     record.failures.push(`triangles=${lumen?.triangles} != 16`);
+  if (!lumen || lumen.ok !== true)
+    record.failures.push(`ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
   record.ok = record.failures.length === 0;
   writeFileSync(out, JSON.stringify(record, null, 2) + '\n');
   console.log(JSON.stringify(record));
