@@ -42,8 +42,18 @@ def api_request(method, url, token, data=None, headers=None):
         headers={"Authorization": f"Bearer {token}",
                  "Accept": "application/vnd.github+json",
                  **(headers or {})})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        try:
+            detail = e.read().decode()
+        except Exception:
+            detail = ""
+        raise RuntimeError(f"api_request {method} {url} HTTP {e.code}: {detail}") from e
+    if not raw:
+        return {}
+    return json.loads(raw)
 
 
 def get_release_id(repo, token, tag="visual-gate"):
@@ -72,9 +82,14 @@ def upload_asset(repo, pr, path, token, release_id=None):
     # any existing asset with this name first (best effort: a list
     # failure must not block the upload).
     try:
-        for existing in api_request(
-                "GET", f"https://api.github.com/repos/{repo}/releases/{release_id}/assets",
-                token).get("assets", []):
+        assets = api_request(
+            "GET", f"https://api.github.com/repos/{repo}/releases/{release_id}/assets",
+            token)
+        # List endpoint returns a bare array (not {"assets": [...]});
+        # the 2cb1ddf run hit that and never deleted, so all four 422'd.
+        if isinstance(assets, dict):
+            assets = assets.get("assets", [])
+        for existing in assets:
             if existing.get("name") == name:
                 api_request("DELETE",
                             f"https://api.github.com/repos/{repo}/releases/assets/{existing['id']}",
