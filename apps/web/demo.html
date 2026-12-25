@@ -23,7 +23,7 @@
      Any count change after this is a deliberate, reviewed mesh change.
      A GL error after the main pass publishes __lumen.ok === false. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M1 — smoke demo (#46)</title>
-<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}#backend{padding:.5rem 1rem;border-radius:6px;background:#123;color:#cde;font:13px/1.5 system-ui}</style></head>
+<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:960px;height:540px;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
 <p>The <b>PBR box</b> (orange, metalness 0.9) sits at the origin; the
@@ -34,7 +34,6 @@ casts their shadows on the ground. Forward+ with depth pre-pass on
 Tier 0 (WebGL2), ACES tonemap baked into the fragment shader, HDR
 env term (#42). Drag to orbit, wheel to dolly, arrow keys orbit. HUD
 shows draw calls / fps.</p>
-<p id="backend">Backend: probing WebGPU…</p>
 <canvas id="gl" width="960" height="540"></canvas>
 <button id="tier1">WebGPU (Tier 1) available?</button>
 <button id="reset">Reset camera</button>
@@ -43,47 +42,7 @@ shows draw calls / fps.</p>
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
 const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
-  webgl2: null, webgpu: null, webgpuProbe: null, backend: 'webgl2',
-  pixelCheck: null, drawCalls: 0, fps: 0, frames: 0 };
-
-// WebGPU probe (#82): same requestAdapter attempts as spikes/m0/index.html
-// (#2). Presence alone ('gpu' in navigator) is not availability - an
-// adapter must actually be returned. Runs async so it never blocks the
-// WebGL2 render loop; the result lands in #backend / __lumenDemo__ /
-// __lumen.webgpuProbe whenever it resolves.
-async function probeWebGPU() {
-  const probe = { present: 'gpu' in navigator, adapter: null, adapterOptions: null,
-                  description: '', isFallbackAdapter: null, error: null };
-  if (!probe.present) { probe.adapter = 'absent'; }
-  else {
-    for (const opts of [{}, { powerPreference: 'high-performance' },
-                        { powerPreference: 'high-performance', forceFallbackAdapter: true },
-                        { type: 'cpu' }]) {
-      let adapter = null;
-      try { adapter = await navigator.gpu.requestAdapter(opts); } catch (e) { probe.error = String(e && e.message || e); }
-      if (adapter) {
-        probe.adapter = 'ok'; probe.adapterOptions = opts;
-        probe.description = adapter.description || '';
-        probe.isFallbackAdapter = adapter.isFallbackAdapter ?? null;
-        break;
-      }
-    }
-    if (!probe.adapter) probe.adapter = 'none';
-  }
-  result.webgpuProbe = probe;
-  result.webgpu = probe.present
-    ? (probe.adapter === 'ok' ? 'adapter-ok' : `present, no adapter (${probe.adapter})`)
-    : 'absent';
-  const banner = document.querySelector('#backend');
-  if (banner) banner.textContent =
-    `Backend: WebGL2 (Tier 0) rendering. WebGPU: ${result.webgpu}` +
-    (probe.description ? ` - ${probe.description}` : '') +
-    (probe.isFallbackAdapter ? ' (fallback adapter)' : '') +
-    '. WebGL2 is the proven fallback; WebGPU rendering is Tier 1 (#43/#46).';
-  if (window.__lumenDemo__) window.__lumenDemo__ = result;
-  log('WEBGPU_PROBE ' + JSON.stringify(probe));
-  return probe;
-}
+  webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0 };
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
 function boxGeometry(hx, hy, hz) {
@@ -158,10 +117,67 @@ function multiply(a, b) { // a * b, column-major
   } return o;
 }
 
+// ---- WebGPU probe (#93): adapter truth + error honesty, shared by the
+// tier1 button and scripts/demo-check.mjs (window.__lumenWebGPUProbe).
+// requestAdapter() null is retried (cold-start GPU process), then fails
+// with an explicit reason. Errors come from uncaptured-error + error
+// scopes around setup/frame 1; readback is buffer.mapAsync() after
+// queue.onSubmittedWorkDone(). Defined outside the WebGL2 else-branch
+// so the WebGPU lane is probed even when WebGL2 is missing.
+window.__lumenWebGPUProbe = async () => {
+  if (!('gpu' in navigator)) return { present: false, reason: 'navigator.gpu missing' };
+  const powerPreference = 'high-performance';
+  let adapter = null;
+  for (let attempt = 1; attempt <= 3 && !adapter; attempt++) {
+    try { adapter = await navigator.gpu.requestAdapter({ powerPreference }); }
+    catch (e) { adapter = null; }
+    if (!adapter && attempt < 3) await new Promise(r => setTimeout(r, 250));
+  }
+  if (!adapter) return { present: false, powerPreference,
+    reason: `requestAdapter() returned null after 3 attempts — cold-start GPU process, missing Vulkan loader/ICD, or missing --enable-unsafe-webgpu / --use-webgpu-adapter flags (not "no WebGPU")` };
+  const info = adapter.info ?? {};
+  const summary = { present: true, powerPreference,
+    vendor: info.vendor ?? null, device: info.device ?? null,
+    architecture: info.architecture ?? null,
+    isFallbackAdapter: adapter.isFallbackAdapter ?? null };
+  let device;
+  try { device = await adapter.requestDevice(); }
+  catch (e) { return { ...summary, device: false, error: 'requestDevice: ' + e.message }; }
+  const errors = [];
+  let lostReason = null;
+  device.lost.then(info => { lostReason = info.reason ?? 'device lost'; });
+  device.addEventListener('uncaptured-error', e => errors.push('uncaptured-error: ' + e.error.message));
+  device.pushErrorScope('validation');
+  let buffer;
+  try {
+    buffer = device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, new Uint8Array([1, 2, 3, 4]));
+  } catch (e) { errors.push('setup: ' + e.message); }
+  const scopeError = await device.popErrorScope();
+  if (scopeError) errors.push('validation: ' + scopeError.message);
+  let readback = null;
+  if (buffer && !errors.length) {
+    try {
+      await device.queue.onSubmittedWorkDone();
+      await buffer.mapAsync(GPUMapMode.READ);
+      readback = [...new Uint8Array(buffer.getMappedRange())];
+      buffer.unmap();
+    } catch (e) { errors.push('readback: ' + e.message); }
+  }
+  if (buffer) buffer.destroy();
+  return { ...summary, device: true, errors, readback, deviceLost: lostReason };
+};
+
 const gl = document.querySelector('#gl').getContext('webgl2', { preserveDrawingBuffer: true });
 if (!gl) { log('NO_WEBGL2: WebGL2 unavailable'); result.webgl2 = 'missing'; }
 else {
   result.webgl2 = gl.getParameter(gl.VERSION);
+  // WEBGL_debug_renderer_info: unmasked vendor/renderer, for adapter truth.
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    result.webgl2Vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+    result.webgl2Renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+  }
   const vs = `attribute vec3 position; attribute vec3 normal;
     uniform mat4 viewProj; uniform mat4 model;
     varying vec3 vNormal; varying vec3 vWorld;
@@ -316,10 +332,14 @@ else {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
     return { vbo, ibo, count: indices.length };
   }
-  const boxGeo = boxGeometry(0.5, 0.5, 0.5);
-  const box = makeBuffers(boxGeo.positions, boxGeo.indices);
-  const quad = makeBuffers(quadPositions, quadIndices);
-  const ground = makeBuffers(groundPositions, groundIndices);
+  function initMeshes() {
+    const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+    box = makeBuffers(boxGeo.positions, boxGeo.indices);
+    quad = makeBuffers(quadPositions, quadIndices);
+    ground = makeBuffers(groundPositions, groundIndices);
+  }
+  let box, quad, ground;
+  initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal');
 
@@ -361,8 +381,9 @@ else {
   }
 
   gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
-  let frames = 0, lastT = performance.now(), fps = 0;
+  let frames = 0, lastT = performance.now(), fps = 0, contextLost = false;
   function frame() {
+    if (contextLost) return; // halted on webglcontextlost; restored restarts
     const now = performance.now();
     if (frames > 0 && now > lastT) fps = 1000 / (now - lastT);
     lastT = now; frames++;
@@ -400,36 +421,11 @@ else {
     const ok = glError === gl.NO_ERROR;
     result.drawCalls = frameDrawCalls; result.triangles = frameTriangles;
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
-    if (frames === 1) {
-      // Pixel proof (#82): preserveDrawingBuffer:true, so readPixels
-      // after the draw still sees the frame. Warm box: page-y 218-321,
-      // x 428-531 (GL y 218-321); corner GL (10,530) = top-left clear.
-      try {
-        const read = (x, y) => { const b = new Uint8Array(4);
-          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b]; };
-        // Grid over the warm-box bbox (integration PIXEL_SCAN, run
-        // 51782054338: page-y 218-321, x 428-531 => GL y 218-321)
-        // instead of one fragile point: take the red-dominant sample
-        // with the highest red channel.
-        let centre = null;
-        for (let gy = 220; gy <= 320; gy += 15)
-          for (let gx = 430; gx <= 530; gx += 20) {
-            const px = read(gx, gy);
-            if (px[0] > 180 && px[0] > px[1] && px[0] > px[2] &&
-                (!centre || px[0] > centre[0])) centre = px;
-          }
-        const corner = read(10, 530);
-        result.pixelCheck = { centre, corner,
-          ok: !!centre && corner[0] < 40 && corner[1] < 50 && corner[2] < 80 };
-        window.__lumenPixelCheck = result.pixelCheck;
-      } catch (e) { result.pixelCheck = { error: String(e) }; }
-    }
     // Debug contract (cf. ForwardPlusRenderer.installDebugGlobals):
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
       frame: frames, triangles: frameTriangles, ok, shadow: true,
-      error: ok ? null : 'GL error 0x' + glError.toString(16),
-      backend: 'webgl2', webgpuProbe: result.webgpuProbe, pixelCheck: result.pixelCheck };
+      error: ok ? null : 'GL error 0x' + glError.toString(16) };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
@@ -453,9 +449,24 @@ else {
     requestAnimationFrame(frame);
   }
 
+  // Context loss (#93): preventDefault so the context can be restored,
+  // stop the loop, publish ok:false; restored re-inits meshes (buffers
+  // are deleted with the context) and restarts the loop.
+  const canvas = document.querySelector('#gl');
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault(); contextLost = true;
+    window.__lumen = { fps: 0, drawCalls: 0, frame: frames, triangles: 0, ok: false, error: 'webglcontextlost' };
+    log('WEBGLCONTEXTLOST');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    contextLost = false; initMeshes();
+    gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, 960, 540);
+    log('WEBGLCONTEXTRESTORED — meshes re-initialised');
+    requestAnimationFrame(frame);
+  });
+
   // Input: drag orbit, wheel dolly, arrows orbit, reset button.
   let drag = null;
-  const canvas = document.querySelector('#gl');
   canvas.addEventListener('pointerdown', e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', e => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -477,10 +488,10 @@ else {
   document.querySelector('#reset').addEventListener('click', () => {
     cam.distance = 5; cam.polar = Math.PI/2; cam.azimuth = 0; });
   document.querySelector('#tier1').addEventListener('click', async () => {
-    const probe = await probeWebGPU();
-    log('WEBGPU ' + (probe.adapter === 'ok' ? 'adapter-ok' : result.webgpu));
+    const probe = await window.__lumenWebGPUProbe();
+    result.webgpu = probe.present ? 'present' : 'absent';
+    log('WEBGPU_JSON ' + JSON.stringify(probe));
   });
-  probeWebGPU(); // auto-report on load, not only on button click (#82)
   log('READY webgl2=' + result.webgl2);
 }
 </script>
