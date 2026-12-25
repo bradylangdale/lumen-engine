@@ -2,10 +2,16 @@
 """Post the visual gate report as one PR comment (#89).
 
 Reads a visual-check.json record plus the PNGs visual-check.mjs wrote to
---out-dir, builds a markdown report with the actual screenshot and (on
-failure) the red-highlight diff image embedded as base64 data URIs, and
-posts it to the PR via the GitHub API. Also reports diff ratio vs the
-<0.1% threshold and the __lumen counters per lane.
+--out-dir, builds a markdown report and posts it to the PR via the
+GitHub API. PNGs are uploaded as assets on a rolling `visual-gate`
+release (PUT .../releases/{id}/assets) and embedded as https URLs:
+GitHub's markdown renderer strips `data:` URIs from comments, so a
+base64 data URI renders as a dead link, not a picture
+(github/markup#270), and this instance has no REST issues/{n}/assets
+endpoint (404). Screenshots stay out of the repo either way. The
+data-URI fallback is used only when an upload fails or on --dry-run.
+Also reports diff ratio vs the <0.1% threshold and the __lumen
+counters per lane.
 
 Usage:
   python3 scripts/post-visual-report.py --record visual-check.json \
@@ -20,6 +26,7 @@ import argparse
 import base64
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 
@@ -29,7 +36,59 @@ def data_uri(path):
         return "data:image/png;base64," + base64.b64encode(f.read()).decode()
 
 
-def build_report(record, out_dir):
+def api_request(method, url, token, data=None, headers=None):
+    req = urllib.request.Request(
+        url, data=data, method=method,
+        headers={"Authorization": f"Bearer {token}",
+                 "Accept": "application/vnd.github+json",
+                 **(headers or {})})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.load(resp)
+
+
+def get_release_id(repo, token, tag="visual-gate"):
+    try:
+        rel = api_request("GET", f"https://api.github.com/repos/{repo}/releases/tags/{tag}", token)
+        return rel["id"]
+    except Exception:
+        pass
+    target = os.environ.get("GITHUB_SHA") or "main"
+    rel = api_request("POST", f"https://api.github.com/repos/{repo}/releases", token,
+                      data=json.dumps({"tag_name": tag, "name": "visual-gate screenshots",
+                                       "body": "Rolling release for visual-gate screenshots "
+                                               "(not committed to the repo).",
+                                       "prerelease": True, "target_commitish": target}).encode())
+    return rel["id"]
+
+
+def upload_asset(repo, pr, path, token, release_id=None):
+    """Upload one PNG to the rolling release; return its https url."""
+    if release_id is None:
+        release_id = get_release_id(repo, token)
+    name = f"{pr}-{os.path.basename(path)}"
+    with open(path, "rb") as f:
+        data = f.read()
+    asset = api_request(
+        "PUT", f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets?name={name}",
+        token, data=data, headers={"Content-Type": "image/png"})
+    url = asset.get("browser_download_url") or asset.get("url")
+    if not url:
+        raise RuntimeError(f"asset upload for {path} returned no url: {asset}")
+    return url
+
+
+def image_line(alt, path, uploader):
+    """Markdown image line; upload first, data URI only as fallback."""
+    if uploader is not None:
+        try:
+            return f"![{alt}]({uploader(path)})"
+        except Exception as e:
+            print(f"post-visual-report: asset upload failed for {path}: {e} "
+                  "(falling back to data URI — renders as dead link)", file=sys.stderr)
+    return f"![{alt}]({data_uri(path)})"
+
+
+def build_report(record, out_dir, uploader=None):
     lines = ["## Visual gate (#89) — golden screenshot diff", ""]
     if record.get("updateGolden"):
         lines.append("Mode: `--update-golden` (golden seeding / regeneration).")
@@ -57,11 +116,14 @@ def build_report(record, out_dir):
         actual = os.path.join(out_dir, f"{r['name']}-actual.png")
         if os.path.exists(actual):
             lines.append(f"#### {r['name']} actual")
-            lines.append(f"![{r['name']} actual]({data_uri(actual)})")
+            lines.append(image_line(f"{r['name']} actual", actual, uploader))
         diff = r.get("diff")
-        if diff and os.path.exists(diff):
+        diff_path = diff if diff and os.path.exists(diff) else (
+            os.path.join(out_dir, os.path.basename(diff)) if diff and
+            os.path.exists(os.path.join(out_dir, os.path.basename(diff))) else None)
+        if diff_path:
             lines.append(f"#### {r['name']} diff (red = differs from golden)")
-            lines.append(f"![{r['name']} diff]({data_uri(diff)})")
+            lines.append(image_line(f"{r['name']} diff", diff_path, uploader))
         lines.append("")
     overall = "PASS" if record.get("ok") else "FAIL"
     lines.append(f"**Overall: {overall}**")
@@ -93,20 +155,38 @@ def main():
 
     with open(args.record) as f:
         record = json.load(f)
-    report = build_report(record, args.out_dir)
-    if args.out:
-        with open(args.out, "w") as f:
-            f.write(report)
     if args.dry_run:
+        print("post-visual-report: --dry-run embeds data URIs (preview only — "
+              "GitHub strips them in posted comments)", file=sys.stderr)
+        report = build_report(record, args.out_dir)
+        if args.out:
+            with open(args.out, "w") as f:
+                f.write(report)
         print(report)
         return 0
     if not args.pr:
         print("post-visual-report: no --pr / PR_NUMBER — nothing posted", file=sys.stderr)
         return 2
+    if not args.repo:
+        print("post-visual-report: no --repo / GITHUB_REPOSITORY", file=sys.stderr)
+        return 2
     token = os.environ.get("GITHUB_TOKEN")
     if not token:
-        print("post-visual-report: GITHUB_TOKEN not set", file=sys.stderr)
+        try:
+            token = subprocess.check_output(["gh", "auth", "token"],
+                                            text=True).strip()
+        except Exception:
+            token = ""
+    if not token:
+        print("post-visual-report: GITHUB_TOKEN not set (and `gh auth token` failed)",
+              file=sys.stderr)
         return 2
+    uploader = lambda p: upload_asset(args.repo, args.pr, p, token,  # noqa: E731
+                                      release_id=get_release_id(args.repo, token))
+    report = build_report(record, args.out_dir, uploader=uploader)
+    if args.out:
+        with open(args.out, "w") as f:
+            f.write(report)
     result = post_comment(args.repo, args.pr, report, token)
     print(f"posted comment {result.get('id')} on PR #{args.pr}")
     return 0
