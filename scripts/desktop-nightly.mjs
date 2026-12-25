@@ -3,9 +3,11 @@
 // Chrome (SwiftShader on the runner) and read the page's debug contract.
 // window.__lumen is published every frame; wait until __lumenFrame >=
 // min-frames (default 30, the frame at which DEMO_JSON/PERF_JSON are
-// logged), then assert fps>0, drawCalls===2 and triangles===14 — the
-// exact debug contract (box 12 + glTF quad 2), not the loose 1..100
-// budget: a single-triangle regression must fail, not pass in range.
+// logged), then assert fps>0, drawCalls===3 and triangles===16 — the
+// exact debug contract (main pass: box 12 + glTF quad 2 + ground 2;
+// the shadow pass re-draws box+quad for depth only, not counted), not
+// the loose 1..100 budget: a single-triangle regression must fail, not
+// pass in range.
 // No repo dependency: the workflow installs puppeteer-core with
 // `npm install --no-save --no-package-lock puppeteer-core` and uses the
 // runner's preinstalled google-chrome-stable (CHROME_PATH override).
@@ -50,10 +52,10 @@ try {
   if (!lumen || lumen.frame < minFrames)
     record.failures.push(`frames=${lumen?.frame} < min ${minFrames}`);
   if (!lumen || !(lumen.fps > 0)) record.failures.push(`fps=${lumen?.fps} not >0`);
-  if (!lumen || !(lumen.drawCalls === 2))
-    record.failures.push(`drawCalls=${lumen?.drawCalls} != 2`);
-  if (!lumen || !(lumen.triangles === 14))
-    record.failures.push(`triangles=${lumen?.triangles} != 14`);
+  if (!lumen || !(lumen.drawCalls === 3))
+    record.failures.push(`drawCalls=${lumen?.drawCalls} != 3`);
+  if (!lumen || !(lumen.triangles === 16))
+    record.failures.push(`triangles=${lumen?.triangles} != 16`);
   if (!lumen || lumen.ok !== true)
     record.failures.push(`ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
   record.ok = record.failures.length === 0;
