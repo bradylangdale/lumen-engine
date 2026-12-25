@@ -115,6 +115,24 @@ async function run(browser, name, viewport) {
     await page.waitForFunction((n) => window.__lumenFrame >= n, { timeout: timeoutMs }, minFrames);
     const lumen = await page.evaluate(() => window.__lumen);
     const pixels = await page.evaluate(PIXEL_SCAN);
+    // #100: the buffer must be the viewport's CSS box times DPR (capped 2),
+    // not a fixed 960x540 — a phone lane reading 960x540 proves nothing
+    // about the phone view (box at layout x 428-531 sat past the 390px
+    // fold). Desktop caps at 960 CSS px, so the same formula holds there.
+    const canvasGeo = await page.evaluate(() => {
+      const c = document.querySelector('#gl');
+      return { width: c.width, height: c.height,
+               clientWidth: c.clientWidth, clientHeight: c.clientHeight,
+               dpr: window.devicePixelRatio || 1 };
+    });
+    entry.canvas = canvasGeo;
+    const dprCap = Math.min(canvasGeo.dpr, 2);
+    if (canvasGeo.width !== Math.max(1, Math.floor((canvasGeo.clientWidth || 960) * dprCap)))
+      entry.failures.push(`canvas buffer ${canvasGeo.width}x${canvasGeo.height} != CSS box ${canvasGeo.clientWidth}x${canvasGeo.clientHeight} * DPR ${dprCap}`);
+    if (canvasGeo.height !== Math.max(1, Math.floor((canvasGeo.clientHeight || 540) * dprCap)))
+      entry.failures.push(`canvas buffer height ${canvasGeo.height} != CSS height ${canvasGeo.clientHeight} * DPR ${dprCap}`);
+    if (name === 'phone' && canvasGeo.width === 960 && canvasGeo.height === 540)
+      entry.failures.push('phone lane read fixed 960x540 buffer, not the phone viewport');
     entry.lumen = lumen; entry.pixels = pixels;
     const L = lumen || {}, P = pixels;
     if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
@@ -134,6 +152,13 @@ async function run(browser, name, viewport) {
       entry.failures.push(`ground luminance range=${P.groundLumMin}-${P.groundLumMax} < 40 (no shadow contrast)`);
     if (P.groundShadowed < 10)
       entry.failures.push(`shadowed ground pixels=${P.groundShadowed} < 10`);
+    // #100 direction lock: the majority of ground must be LIT (p90 in the
+    // lit band, shadowed minority). Inverted shadow comparison gives
+    // p90 ~173 and ~95% shadowed, so both fail there.
+    if (P.groundLumP90 < 199)
+      entry.failures.push(`ground lit p90=${P.groundLumP90} < 199 (shadow inverted?)`);
+    if (P.ground > 0 && P.groundShadowed > P.ground * 0.1)
+      entry.failures.push(`shadowed ground=${P.groundShadowed} > 10% of ground=${P.ground} (shadow inverted?)`);
     if (P.nonBgPct <= 5) entry.failures.push(`non-background=${P.nonBgPct}% <= 5%`);
     // Top corners are clear colour; bottom corners sit on the ground plane.
     for (const k of ['tl', 'tr']) {

@@ -217,12 +217,16 @@ else {
       float shadow = 1.0;
       if (all(lessThan(abs(sClip.xy), vec2(1.0))) && all(greaterThan(suv, vec2(0.0))) && all(lessThan(suv, vec2(1.0)))) {
         float texel = 1.0 / 1024.0;
-        float d = sClip.z * 0.5 + 0.5 + 0.003; // +bias: nearer than stored = lit
+        float d = sClip.z * 0.5 + 0.5; // fragment depth, 0 near .. 1 far
         float lit = 0.0;
-        lit += step(texture2D(shadowMap, suv + vec2(-texel, -texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(texel, -texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(-texel, texel)).r, d);
-        lit += step(texture2D(shadowMap, suv + vec2(texel, texel)).r, d);
+        // Lit iff the stored occluder is at or behind the fragment
+        // (stored >= d - bias): an unoccluded fragment reads the clear
+        // value 1.0 and is lit; a fragment behind an occluder is dark.
+        // (step(edge, x) is 1 iff x >= edge.)
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(-texel, -texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(texel, -texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(-texel, texel)).r);
+        lit += step(d - 0.003, texture2D(shadowMap, suv + vec2(texel, texel)).r);
         shadow = lit * 0.25;
       }
       vec3 keyDir = normalize(keyLightPos - vWorld);
@@ -374,10 +378,15 @@ else {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
   }
 
-  // Responsive drawing buffer (#79): size to the CSS layout box (CSS caps
-  // at 960px wide / 16:9 on phones) times DPR (capped 2), and drive
+  // Responsive drawing buffer (#100): size to the CSS layout box (CSS caps
+  // at 960px wide / 16:9 on phones, viewport meta makes the layout
+  // viewport the device width) times DPR (capped 2), and drive
   // gl.viewport + perspective aspect from the real buffer, never a
-  // hard-coded 960x540. Fall back to 960x540 if layout is not ready yet.
+  // hard-coded 960x540. Without this, the box (centred at layout
+  // x=480 of a 960px canvas) sat past the fold on a 390px iPhone while
+  // only the quad's sliver showed — the phone pixel lane read the same
+  // 960x540 buffer as desktop and proved nothing about the phone view.
+  // Fall back to 960x540 if layout is not ready yet.
   const canvasEl = document.querySelector('#gl');
   function fitCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
