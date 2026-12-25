@@ -402,19 +402,18 @@ else {
     result.ok = ok; result.fps = Math.round(fps); result.frames = frames;
     if (frames === 1) {
       // Pixel proof (#82): preserveDrawingBuffer:true, so readPixels
-      // In the #85 scene the warm box occupies page-y 0-125 (x 457-567)
-      // and the ground starts at page-y ~321, so the old (480,270)/
-      // (10,10) GL samples both hit the ground. Centre GL (512,477) =
-      // box interior; corner GL (10,530) = top-left clear colour.
+      // after the draw still sees the frame. Warm box: page-y 218-321,
+      // x 428-531 (GL y 218-321); corner GL (10,530) = top-left clear.
       try {
         const read = (x, y) => { const b = new Uint8Array(4);
           gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return [...b]; };
-        // Grid over the warm-box bbox (integration PIXEL_SCAN: x 457-567,
-        // page-y 0-125 => GL y 414-539) instead of one fragile point:
-        // take the red-dominant sample with the highest red channel.
+        // Grid over the warm-box bbox (integration PIXEL_SCAN, run
+        // 51782054338: page-y 218-321, x 428-531 => GL y 218-321)
+        // instead of one fragile point: take the red-dominant sample
+        // with the highest red channel.
         let centre = null;
-        for (let gy = 420; gy <= 535; gy += 15)
-          for (let gx = 460; gx <= 560; gx += 20) {
+        for (let gy = 220; gy <= 320; gy += 15)
+          for (let gx = 430; gx <= 530; gx += 20) {
             const px = read(gx, gy);
             if (px[0] > 180 && px[0] > px[1] && px[0] > px[2] &&
                 (!centre || px[0] > centre[0])) centre = px;
