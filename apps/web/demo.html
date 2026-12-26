@@ -291,13 +291,21 @@ else {
   // so this was lighting: at lightRadius 2.5 every point light sits
   // 2.3–2.7 from a face centre, so pow(1-d/R, 2) attenuates diffuse to
   // 0–0.02 and only the key-lit +X/+Y/+Z faces stood out; the other
-  // three were flat env-only. Radius 4.0 lifts every face to 0.14–0.31
-  // point radiance (face-centre calc, same shader math); moving one
-  // bottom-front light to (0, -2.2, -1.6) gives the -Y face a light
-  // below it instead of only front-bottom lights at z=+1.8.
+  // three were flat env-only. Radius 4.0 + a (0, -2.2, -1.6) bottom
+  // light lifted every face to 0.23–0.47 point radiance, but Brady's
+  // iPhone run on 455588b still missed faces in orbit (8083459820):
+  // the -Y face was weakest (0.23) and the top lights at z=+1.2 lit
+  // +Y without helping -Z. Radius 4.5 with the bottom light pulled to
+  // z=+0.8 (still below the -Y face, closer to its centre) and the two
+  // top lights moved to z=-1.6 (back, so +Y and -Z share them) puts
+  // every face at 0.47–0.55 point radiance at its centre (same
+  // face-centre calc, same shader math) — no face sits near the
+  // tonemap floor. (Radius 5.0 was tried: brighter still, but the
+  // initial view saturates into a single tone bucket; 4.5 keeps 3
+  // initial tones and 5 orbited.)
   const CLUSTER_LIGHTS = [
-    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [0, -2.2, -1.6],
-    [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.0, 0, -1.6], [2.0, 0, -1.6],
+    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [0, -2.2, 0.8],
+    [0, 2.2, -1.6], [1.6, 2.2, -1.6], [-2.0, 0, -1.6], [2.0, 0, -1.6],
   ];
   const uLightPos = [], uLightColor = [];
   for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
@@ -309,7 +317,7 @@ else {
     const t = i / (CLUSTER_LIGHTS.length - 1); // warm -> cool gradient
     gl.uniform3f(uLightColor[i], 1.0, 0.95 - 0.15 * t, 0.85 - 0.25 * t);
   }
-  gl.uniform1f(uLightRadius, 4.0); // was 2.5: attenuated every point light to ~0 (see 8082768305 note above)
+  gl.uniform1f(uLightRadius, 4.5); // was 2.5, then 4.0: attenuated every point light to ~0 (see 8082768305 note above)
   gl.uniform3f(uEnv, 1.0, 1.0, 1.0); // #42 uniform env, radiance 1.0
   const KEY_LIGHT_POS = [4, 6, 4]; // directional key, casts the shadow map
   gl.uniform3f(uKeyPos, ...KEY_LIGHT_POS);
