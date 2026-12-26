@@ -75,6 +75,36 @@ jobs:
             integration-check.json
             integration-check-artifacts/
 
+  orbit:
+    runs-on: ubuntu-latest
+    # #46/#116: orbit regression gate — integration/demo-check shoot only
+    # the fixed initial camera, so a winding/normal bug hiding back faces
+    # during an orbit passed CI while Brady saw "only 3 faces" on iPhone.
+    # orbit-check drags azimuth + polar extremes (top/bottom) and asserts
+    # >= 2 distinct flat-shaded box tones + __lumen ok:true at every stop.
+    # Script self-serves the repo; same puppeteer-core / Chrome driver as
+    # the integration job.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock puppeteer-core
+      - run: |
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+          which google-chrome-stable && google-chrome-stable --version
+      - run: |
+          node scripts/orbit-check.mjs --out orbit-check.json --out-dir orbit-check-artifacts
+          cat orbit-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orbit-check
+          path: |
+            orbit-check.json
+            orbit-check-artifacts/
+
   docs:
     runs-on: ubuntu-latest
     steps:
