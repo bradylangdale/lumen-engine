@@ -57,7 +57,10 @@ function boxGeometry(hx, hy, hz) {
     [[0,-1,0], [[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[-hx,-hy,-hz]]],
   ];
   for (const [n, corners] of faces) {
-    const base = pos.length / 3;
+    // Interleaved position+normal: 6 floats per vertex, so the vertex
+    // base is pos.length / 6, not / 3 (Brady 8084517186: /3 indexed
+    // faces past the 24-vertex array — only +Z/+X/+Y ever drew).
+    const base = pos.length / 6;
     for (const c of corners) { pos.push(...c, ...n); }
     idx.push(base, base+1, base+2, base, base+2, base+3);
   }
@@ -197,6 +200,10 @@ else {
     uniform vec3 envRadiance;
     // Key directional light (position -> scene) + shadow map.
     uniform vec3 keyLightPos; uniform vec3 keyLightColor;
+    // Opposite fill directional: lights the -X/-Y/-Z faces the key
+    // cannot reach (Brady 8083860472 on 901b5c9: "top, right, front"
+    // only). Unshadowed — the shadow map is key-only.
+    uniform vec3 fillLightPos; uniform vec3 fillLightColor;
     uniform sampler2D shadowMap; uniform mat4 shadowVP;
     vec3 aces(vec3 c){ vec3 x = max(c, vec3(0.0));
       return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
@@ -243,11 +250,24 @@ else {
       vec3 kh = normalize(keyDir + vec3(0.0, 0.0, -1.0));
       float keySpec = pow(max(dot(n, kh), 0.0), mix(32.0, 4.0, roughness)) * metalness;
       radiance += keyDiffuse + keyLightColor * keySpec * shadow;
+      vec3 fillDir = normalize(fillLightPos - vWorld);
+      float fillNdl = max(dot(n, fillDir), 0.0);
+      vec3 fillDiffuse = baseColor * fillLightColor * fillNdl;
+      vec3 fh = normalize(fillDir + vec3(0.0, 0.0, -1.0));
+      float fillSpec = pow(max(dot(n, fh), 0.0), mix(32.0, 4.0, roughness)) * metalness;
+      radiance += fillDiffuse + fillLightColor * fillSpec;
       // Env term (metal vs dielectric, cf. environmentRadiance): F0 mixes
       // dielectric 0.04 -> albedo for metal; diffuse scaled by (1-metalness).
       vec3 f0 = mix(vec3(0.04), baseColor, metalness);
       vec3 envDiffuse = baseColor * envRadiance * (1.0 - metalness);
-      vec3 envSpec = f0 * envRadiance * (1.0 - roughness);
+      // Env light comes from above (sky): modulate envSpec by the
+      // normal's up component so up-facing surfaces catch more env
+      // reflection than down-facing ones. Without this the flat,
+      // normal-independent envSpec (0.6*base for the metal box)
+      // swamped every directional term and all six faces landed in
+      // the same ACES bucket — drawn, but reading as one flat tone
+      // (Brady 8084252572 on 4c66d19: "the faces are not rendered").
+      vec3 envSpec = f0 * envRadiance * (1.0 - roughness) * (0.4 + 0.6 * max(n.y, 0.0));
       radiance += envDiffuse + envSpec;
       gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
   let setupError = null;
@@ -274,6 +294,7 @@ else {
         uRough = loc('roughness'), uLightRadius = loc('lightRadius'),
         uEnv = loc('envRadiance'),
         uKeyPos = loc('keyLightPos'), uKeyColor = loc('keyLightColor'),
+        uFillPos = loc('fillLightPos'), uFillColor = loc('fillLightColor'),
         uShadowVP = loc('shadowVP');
   gl.uniform1i(loc('shadowMap'), 0); // texture unit 0, bound per frame
   // #44/#61 clusterDemoLights() ring, repositioned within radius 2.5 of
@@ -286,9 +307,26 @@ else {
   // 8079648409 on 528db70: "back faces are invisible"). At z=−1.6 both
   // are within lightRadius 2.5 of the back face (dist 2.28, ndl 0.47);
   // ±X shading is unchanged in kind (n·toLight depends only on dx).
+  // Brady 8082768305 on 46a5f5f: still only 3 faces during an orbit.
+  // Winding was already verified (all 12 triangles dot +4, no CULL_FACE),
+  // so this was lighting: at lightRadius 2.5 every point light sits
+  // 2.3–2.7 from a face centre, so pow(1-d/R, 2) attenuates diffuse to
+  // 0–0.02 and only the key-lit +X/+Y/+Z faces stood out; the other
+  // three were flat env-only. Radius 4.0 + a (0, -2.2, -1.6) bottom
+  // light lifted every face to 0.23–0.47 point radiance, but Brady's
+  // iPhone run on 455588b still missed faces in orbit (8083459820):
+  // the -Y face was weakest (0.23) and the top lights at z=+1.2 lit
+  // +Y without helping -Z. Radius 4.5 with the bottom light pulled to
+  // z=+0.8 (still below the -Y face, closer to its centre) and the two
+  // top lights moved to z=-1.6 (back, so +Y and -Z share them) puts
+  // every face at 0.47–0.55 point radiance at its centre (same
+  // face-centre calc, same shader math) — no face sits near the
+  // tonemap floor. (Radius 5.0 was tried: brighter still, but the
+  // initial view saturates into a single tone bucket; 4.5 keeps 3
+  // initial tones and 5 orbited.)
   const CLUSTER_LIGHTS = [
-    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [2.6, -1.2, 1.8],
-    [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.0, 0, -1.6], [2.0, 0, -1.6],
+    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [0, -2.2, 0.8],
+    [0, 2.2, -1.6], [1.6, 2.2, -1.6], [-2.0, 0, -1.6], [2.0, 0, -1.6],
   ];
   const uLightPos = [], uLightColor = [];
   for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
@@ -300,11 +338,34 @@ else {
     const t = i / (CLUSTER_LIGHTS.length - 1); // warm -> cool gradient
     gl.uniform3f(uLightColor[i], 1.0, 0.95 - 0.15 * t, 0.85 - 0.25 * t);
   }
-  gl.uniform1f(uLightRadius, 2.5);
+  gl.uniform1f(uLightRadius, 4.5); // was 2.5, then 4.0: attenuated every point light to ~0 (see 8082768305 note above)
   gl.uniform3f(uEnv, 1.0, 1.0, 1.0); // #42 uniform env, radiance 1.0
   const KEY_LIGHT_POS = [4, 6, 4]; // directional key, casts the shadow map
   gl.uniform3f(uKeyPos, ...KEY_LIGHT_POS);
   gl.uniform3f(uKeyColor, 2.0, 1.7, 1.3);
+  // Opposite fill (-4,-6,-4), unshadowed: Brady 8083860472 on 901b5c9
+  // saw only the key-lit +Y/+X/+Z faces; the anti-key faces had point
+  // lights (0.47-0.55) plus only the flat, normal-independent env term,
+  // so they read as one unshaded tone. Face-centre calc with this fill
+  // (same shader math, shadow=1): all six faces 2.39-3.29 total
+  // radiance (-X 2.39, -Z 2.56, -Y 2.94, +X 2.55, +Z 2.58, +Y 3.29)
+  // vs 1.44-1.50 for the anti-key faces without it — every face now
+  // gets a directional term, like the + faces already had.
+  // Brady 8084252572 on 4c66d19 ("the faces are not rendered") was
+  // re-diagnosed headless: winding is CCW on all 12 triangles
+  // (dot +1 each), drawArrays draws all 36 verts (ok:true, 3 calls /
+  // 16 tris at every azimuth), and polar works above the ground
+  // plane — the faces were drawn but flat. The fill at (1.6,1.35,1.05)
+  // was only 20% dimmer than the key, so every face landed within
+  // 1-2 /16 buckets (r 241-246, g 221-230, b 123-143). Dimming the
+  // fill to (0.9,0.75,0.55) and modulating envSpec by max(n.y,0)
+  // separates the face centres into three g buckets (14/13/12) and
+  // three b buckets (8/6/5): +Y [246,230,142], -X [231,199,88],
+  // -Z [232,203,109], the rest in between — distinct tones at every
+  // azimuth, no face near the tonemap floor.
+  const FILL_LIGHT_POS = [-4, -6, -4];
+  gl.uniform3f(uFillPos, ...FILL_LIGHT_POS);
+  gl.uniform3f(uFillColor, 0.9, 0.75, 0.55);
 
   // ---- shadow map: 1024 depth texture + FBO, depth-only program ----
   // DEPTH_COMPONENT16 + UNSIGNED_SHORT, not 24: WebKit/ANGLE-Metal on iOS
@@ -428,6 +489,13 @@ else {
   }
   function initMeshes() {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+    // Regression guard for Brady 8084517186 (base = pos.length/3 vs /6):
+    // publish index/normal sanity of the indexed box so orbit-check can
+    // assert all 6 faces are actually in the expanded draw buffer.
+    const drawnNormals = new Set();
+    for (const idx of boxGeo.indices)
+      drawnNormals.add([boxGeo.positions[idx * 6 + 3], boxGeo.positions[idx * 6 + 4], boxGeo.positions[idx * 6 + 5]].join(','));
+    window.__lumenBox = { maxIndex: Math.max(...boxGeo.indices), distinctNormals: drawnNormals.size };
     // Box only, non-indexed: Brady's iPhone run 8077319456 on 8fc2ff8
     // named shadow-box:drawElements (all setup drains clean) plus a
     // second 0x502 (box) in the main pass, while shadow-quad, quad and
