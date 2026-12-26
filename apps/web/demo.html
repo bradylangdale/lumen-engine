@@ -257,7 +257,14 @@ else {
       // dielectric 0.04 -> albedo for metal; diffuse scaled by (1-metalness).
       vec3 f0 = mix(vec3(0.04), baseColor, metalness);
       vec3 envDiffuse = baseColor * envRadiance * (1.0 - metalness);
-      vec3 envSpec = f0 * envRadiance * (1.0 - roughness);
+      // Env light comes from above (sky): modulate envSpec by the
+      // normal's up component so up-facing surfaces catch more env
+      // reflection than down-facing ones. Without this the flat,
+      // normal-independent envSpec (0.6*base for the metal box)
+      // swamped every directional term and all six faces landed in
+      // the same ACES bucket — drawn, but reading as one flat tone
+      // (Brady 8084252572 on 4c66d19: "the faces are not rendered").
+      vec3 envSpec = f0 * envRadiance * (1.0 - roughness) * (0.4 + 0.6 * max(n.y, 0.0));
       radiance += envDiffuse + envSpec;
       gl_FragColor = vec4(srgb(aces(radiance)), 1.0); }`;
   let setupError = null;
@@ -341,9 +348,21 @@ else {
   // radiance (-X 2.39, -Z 2.56, -Y 2.94, +X 2.55, +Z 2.58, +Y 3.29)
   // vs 1.44-1.50 for the anti-key faces without it — every face now
   // gets a directional term, like the + faces already had.
+  // Brady 8084252572 on 4c66d19 ("the faces are not rendered") was
+  // re-diagnosed headless: winding is CCW on all 12 triangles
+  // (dot +1 each), drawArrays draws all 36 verts (ok:true, 3 calls /
+  // 16 tris at every azimuth), and polar works above the ground
+  // plane — the faces were drawn but flat. The fill at (1.6,1.35,1.05)
+  // was only 20% dimmer than the key, so every face landed within
+  // 1-2 /16 buckets (r 241-246, g 221-230, b 123-143). Dimming the
+  // fill to (0.9,0.75,0.55) and modulating envSpec by max(n.y,0)
+  // separates the face centres into three g buckets (14/13/12) and
+  // three b buckets (8/6/5): +Y [246,230,142], -X [231,199,88],
+  // -Z [232,203,109], the rest in between — distinct tones at every
+  // azimuth, no face near the tonemap floor.
   const FILL_LIGHT_POS = [-4, -6, -4];
   gl.uniform3f(uFillPos, ...FILL_LIGHT_POS);
-  gl.uniform3f(uFillColor, 1.6, 1.35, 1.05);
+  gl.uniform3f(uFillColor, 0.9, 0.75, 0.55);
 
   // ---- shadow map: 1024 depth texture + FBO, depth-only program ----
   // DEPTH_COMPONENT16 + UNSIGNED_SHORT, not 24: WebKit/ANGLE-Metal on iOS

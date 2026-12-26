@@ -49,6 +49,9 @@ await new Promise((r) => setTimeout(r, 400));
 // Count distinct flat-shaded box tones: orange/yellow pixels (r high,
 // g mid, b low) grouped by /16 quantization; >=2 groups with >=200 px
 // each means front + side faces both rasterized with different normals.
+// Window is g<245/b<160: the bright +Y face (g 230, b 142) sits above
+// the old g<225/b<140 caps and was excluded from boxPixels, so counts
+// under-read exactly the face a polar stop proves.
 const sample = () => page.evaluate(() => {
   const c = document.querySelector('#gl');
   const tmp = document.createElement('canvas'); tmp.width = c.width; tmp.height = c.height;
@@ -57,7 +60,7 @@ const sample = () => page.evaluate(() => {
   const groups = new Map();
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], g = d[i + 1], b = d[i + 2];
-    if (r > 150 && g > 90 && g < 225 && b < 140 && r - b > 50) {
+    if (r > 150 && g > 90 && g < 245 && b < 160 && r - b > 50) {
       const k = `${r >> 4},${g >> 4},${b >> 4}`;
       groups.set(k, (groups.get(k) || 0) + 1);
     }
