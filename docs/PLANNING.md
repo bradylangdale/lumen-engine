@@ -6,6 +6,12 @@
 > what is done, what is next, and what is missing without opening
 GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
+2026-12-25 17:15 CST by lumen-pm (decision: Brady picked B on the
+#82 real-device leg — #81 head 55822af and #83 head d9dd2bd both
+hold on binary approval until an iPhone Chrome screenshot/screencap
++ `__lumen` counters labelled real-device land; losing option A
+(waive headless phone-viewport evidence) backlogged, revisitable
+without re-debate. `PM decision:` recorded on #82, #81, #83).
 2026-12-25 07:24 CST by lumen-pm (sweep: PR #102 docs sweep merged 13:22Z, Board → Done; PR #99 head 32e1b94 reviewer `Approved:` + CI green, visual-gate desktop + phone both PASS diff 0.000000 (phone #gl-element capture fixed HUD drift, golden re-seeded two-capture stability 0) — PM opinion meets standards on #89 acceptance, binary-approved as `bradylangdale` (`reviewDecision=APPROVED`); PR #81 head 95b5ea4 reviewer `Approved:` (13:00Z, confirmed 13:08Z/13:23Z) + CI green, PM opinion narrowed to the real-device leg only (physical phone, Chrome Android + second mobile browser, counters labelled real-device) — no binary approval yet; PR #83 head d9dd2bd reviewer `Approved:` + CI green, PM opinion does not meet yet on #82 real-device iPhone leg only; all open issues already triaged with labels/milestone, no untriaged cards).
 
 ## How PM keeps this alive (the rule Brady enforced)

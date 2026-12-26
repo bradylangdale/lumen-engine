@@ -25,7 +25,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dev
+          fetch-depth: 0
+
+      # #95/#96: `dev` was never created, so `ref: dev` failed every
+      # run at checkout (git fetch dev*: exit 1, run 51764152145).
+      # Self-heal: check out dev if it exists, else create it from main.
+      - name: Ensure dev branch exists
+        run: |
+          if git ls-remote --exit-code --heads origin dev >/dev/null 2>&1; then
+            git checkout -b dev origin/dev
+          else
+            git checkout main
+            git branch dev origin/main
+            git push origin dev
+          fi
 
       # KVM device permissions (reactivecircus/android-emulator-runner
       # docs): MODE 0666 + static_node makes /dev/kvm accessible to
