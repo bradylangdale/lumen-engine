@@ -209,7 +209,9 @@ function resolveBuffers(
     } else if (externalBuffers[i] !== undefined) {
       out.push(externalBuffers[i]!);
     } else if (buf.uri !== undefined) {
-      fail(`buffer ${i} uri ${buf.uri} is not a data URI and no ArrayBuffer was supplied`);
+      fail(
+        `buffer ${i} uri ${buf.uri} is not a data URI and no ArrayBuffer was supplied`,
+      );
     } else {
       fail(`buffer ${i} has no uri and no supplied ArrayBuffer`);
     }
