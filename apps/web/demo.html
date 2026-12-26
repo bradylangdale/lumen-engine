@@ -107,6 +107,14 @@ const groundIndices = new Uint16Array([0,2,1, 0,3,2]);
 
 // ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
 const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
+// Programmatic camera for headless gates (scripts/visual-check.mjs):
+// sets azimuth/polar/distance directly, clamped like the drag/keys
+// handlers. Default camera is unchanged — callers opt into a view.
+window.__lumenSetCamera = (azimuth, polar, distance = 5) => {
+  cam.azimuth = azimuth;
+  cam.polar = Math.min(Math.PI - 1e-3, Math.max(1e-3, polar));
+  cam.distance = Math.min(100, Math.max(0.5, distance));
+};
 function cameraPosition() {
   const sp = Math.sin(cam.polar);
   return [cam.target[0] + cam.distance*sp*Math.sin(cam.azimuth),

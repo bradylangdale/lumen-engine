@@ -9,9 +9,15 @@
 // __lumenFrame >= 30, and diff each capture against a
 // committed golden in tests/visual/golden/ with pixelmatch
 // (threshold 0.1, includeAA: false, pass if diff ratio < 0.1% of pixels).
-// Fixed camera/seed: demo.html has no camera input until a pointer
-// interaction, so a plain load is deterministic (integration-check #88
-// proves identical pixel counts across re-runs).
+// Three-face camera (Brady on PR #131): the gate used to shoot only the
+// default straight-on camera (azimuth 0, equator), so the golden proved
+// one face color. It now sets __lumenSetCamera(azimuth pi/4, polar 1.2)
+// — camera in the +X/+Z quadrant above the equator — so the capture
+// shows +Z, +X and +Y faces together, and capture() asserts >=3
+// distinct saturated face tones in the PNG before trusting it. The
+// demo's default camera is unchanged; only the gate opts into the view.
+// Fixed seed otherwise: a plain load is deterministic (integration-check
+// #88 proves identical pixel counts across re-runs).
 //
 // Usage:
 //   node scripts/visual-check.mjs [--lane desktop|phone|all]
@@ -109,6 +115,30 @@ function diffPng(aBuf, bBuf) {
   return { ratio: n / total, pixels: n, total, diffBuffer: PNG.sync.write(diff) };
 }
 
+// Three-face view: azimuth pi/4 puts the camera in the +X/+Z quadrant
+// (sees +Z and +X faces); polar 1.2 (< pi/2) lifts it above the
+// equator (sees the +Y top face). Distance stays the OrbitCamera
+// default of 5.
+const THREE_FACE_VIEW = { azimuth: Math.PI / 4, polar: 1.2, distance: 5 };
+
+// Count distinct saturated face tones in a PNG buffer, mirroring the
+// orbit-check.mjs pixel test: a pixel counts as box iff some channel
+// <= 90 and another >= 170 (separates the six #129/#120 face colors
+// from the desaturated ground/quad/background), grouped by /16
+// quantization. Returns the groups with >=200 px.
+function faceTones(pngBuf) {
+  const img = PNG.sync.read(Buffer.from(pngBuf));
+  const groups = new Map();
+  for (let i = 0; i < img.data.length; i += 4) {
+    const r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
+    if (Math.min(r, g, b) <= 90 && Math.max(r, g, b) >= 170) {
+      const k = `${r >> 4},${g >> 4},${b >> 4}`;
+      groups.set(k, (groups.get(k) || 0) + 1);
+    }
+  }
+  return [...groups.entries()].filter(([, n]) => n >= 200);
+}
+
 const LANES = {
   desktop: { viewport: { width: 960, height: 540 }, capture: 'element' },
   phone: { viewport: { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, capture: 'element' },
@@ -122,6 +152,11 @@ async function capture(browser, lane) {
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     await page.waitForFunction((n) => window.__lumenFrame >= n, { timeout: timeoutMs }, minFrames);
+    // Move to the three-face view, then wait for frames rendered from
+    // the new camera before capturing or reading __lumen.
+    const frameBefore = await page.evaluate(() => window.__lumenFrame);
+    await page.evaluate((v) => window.__lumenSetCamera(v.azimuth, v.polar, v.distance), THREE_FACE_VIEW);
+    await page.waitForFunction((n) => window.__lumenFrame > n, { timeout: timeoutMs }, frameBefore + 5);
     entry.lumen = await page.evaluate(() => window.__lumen);
     const L = entry.lumen || {};
     if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
@@ -135,6 +170,11 @@ async function capture(browser, lane) {
     } else {
       entry.png = await page.screenshot();
     }
+    // Prove the capture actually shows three faces, not just one.
+    const tones = faceTones(entry.png);
+    entry.faceTones = tones.length;
+    if (tones.length < 3)
+      entry.failures.push(`faceTones=${tones.length} distinct saturated tones < 3 (three-face view not shown)`);
   } catch (e) {
     entry.failures.push(`exception: ${e.message}`);
   }
@@ -160,6 +200,7 @@ try {
                     expected: null, diff: null, updateGolden: updateGolden || null };
     const first = await capture(browser, lane);
     entry.lumen = first.lumen;
+    entry.faceTones = first.faceTones ?? null;
     entry.failures.push(...first.failures);
     if (!first.png) {
       entry.failures.push('no capture produced');
