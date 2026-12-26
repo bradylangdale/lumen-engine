@@ -172,7 +172,13 @@ const gl = document.querySelector('#gl').getContext('webgl2', { preserveDrawingB
 if (!gl) { log('NO_WEBGL2: WebGL2 unavailable'); result.webgl2 = 'missing'; }
 else {
   result.webgl2 = gl.getParameter(gl.VERSION);
-  const vs = `attribute vec3 position; attribute vec3 normal;
+  // WEBGL_debug_renderer_info: unmasked vendor/renderer, for adapter truth.
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    result.webgl2Vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+    result.webgl2Renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+  }
+   const vs = `attribute vec3 position; attribute vec3 normal;
     uniform mat4 viewProj; uniform mat4 model;
     varying vec3 vNormal; varying vec3 vWorld;
     void main(){ vec4 w = model * vec4(position,1.0);
