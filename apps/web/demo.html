@@ -53,8 +53,8 @@ function boxGeometry(hx, hy, hz) {
     [[0,0,-1], [[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]],
     [[1,0,0],  [[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]],
     [[-1,0,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]],
-    [[0,1,0],  [[-hx,hy,-hz],[hx,hy,-hz],[hx,hy,hz],[-hx,hy,hz]]],
-    [[0,-1,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[hx,-hy,hz],[hx,-hy,-hz]]],
+    [[0,1,0],  [[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]]],
+    [[0,-1,0], [[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[-hx,-hy,-hz]]],
   ];
   for (const [n, corners] of faces) {
     const base = pos.length / 3;
@@ -279,9 +279,16 @@ else {
   // #44/#61 clusterDemoLights() ring, repositioned within radius 2.5 of
   // the geometry (the helper's z=-5..-8 ring is 5+ away from every
   // surface from this camera, so no point light ever contributed).
+  // The two ±X side lights sit at (±2.0, 0, −1.6), not (±2.2/2.8, 0,
+  // +0.5): at z=+0.5 they were flush with the front face (dz=0, so no
+  // +Z diffuse) and gave the −Z back face nothing — every light was on
+  // the +Z side, so back faces shaded from the env term alone (Brady
+  // 8079648409 on 528db70: "back faces are invisible"). At z=−1.6 both
+  // are within lightRadius 2.5 of the back face (dist 2.28, ndl 0.47);
+  // ±X shading is unchanged in kind (n·toLight depends only on dx).
   const CLUSTER_LIGHTS = [
     [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [2.6, -1.2, 1.8],
-    [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.2, 0, 0.5], [2.8, 0, 0.5],
+    [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.0, 0, -1.6], [2.0, 0, -1.6],
   ];
   const uLightPos = [], uLightColor = [];
   for (let i = 0; i < CLUSTER_LIGHTS.length; i++) {
