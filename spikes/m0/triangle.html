@@ -25,7 +25,7 @@ const VERTS = new Float32Array([-0.5, -0.5,  0.5, -0.5,  0.0, 0.5]);
 const BG = [0.02, 0.04, 0.12]; // dark blue clear
 
 async function drawWebGPU() {
-  const r = { ok: false, error: null, pixelCheck: null };
+  const r = { ok: false, error: null, errors: [], pixelCheck: null };
   try {
     if (!('gpu' in navigator)) throw new Error('navigator.gpu missing');
     let adapter = null;
@@ -39,6 +39,8 @@ async function drawWebGPU() {
     r.adapterDescription = adapter.description || '';
     const device = await adapter.requestDevice();
     r.device = 'ok';
+    device.addEventListener('uncaptured-error', e => r.errors.push('uncaptured-error: ' + e.error.message));
+    device.pushErrorScope('validation'); // pop after submit + onSubmittedWorkDone
     const canvas = document.querySelector('#gpu');
     const ctx = canvas.getContext('webgpu', { preserveDrawingBuffer: true });
     const format = navigator.gpu.getPreferredCanvasFormat();
@@ -55,15 +57,21 @@ async function drawWebGPU() {
       fragment: { module, entryPoint: 'f', targets: [{ format }] },
       primitive: { topology: 'triangle-list' },
     });
+    log('STEP pipeline-done');
     const vb = device.createBuffer({ size: VERTS.byteLength,
       usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, label: 'triangle' });
     await device.queue.writeBuffer(vb, 0, VERTS);
+    log('STEP vb-done');
     // Offscreen texture + copyTextureToBuffer readback (canvas textures
     // recycle in headless Chrome, so the proof goes through the offscreen
-    // texture, not the #gpu canvas).
+    // texture, not the #gpu canvas). offTex uses the same `format` as the
+    // pipeline/canvas: a hardcoded bgra8unorm against an rgba8unorm
+    // preferred format is a validation error that silently zeroes the
+    // whole command buffer.
     const offTex = device.createTexture({ size: { width: 640, height: 360 },
-      format: 'bgra8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT |
+      format, usage: GPUTextureUsage.RENDER_ATTACHMENT |
         GPUTextureUsage.COPY_SRC });
+    log('STEP offTex-done');
     const enc = device.createCommandEncoder();
     const pass = enc.beginRenderPass({ colorAttachments: [{
       view: offTex.createView(), clearValue: { r: BG[0], g: BG[1], b: BG[2], a: 1 },
@@ -78,18 +86,45 @@ async function drawWebGPU() {
     enc2.copyTextureToBuffer({ texture: offTex, origin: { x: 0, y: 0, z: 0 } },
       { buffer: readback, bytesPerRow: 640 * 4, rowsPerImage: 360 },
       { width: 640, height: 360, depthOrArrayLayers: 1 });
-    device.queue.submit([enc.finish(), enc2.finish()]);
+    // Visible draw: the same pipeline into the canvas texture. Without
+    // this the #gpu canvas stayed black — only the offscreen texture
+    // ever drew. getCurrentTexture() is valid until the next submit, so
+    // it is fetched before submit and both encoders go in one submit.
+    const canvasTex = ctx.getCurrentTexture();
+    log('STEP canvasTex-done');
+    const enc3 = device.createCommandEncoder();
+    const cpass = enc3.beginRenderPass({ colorAttachments: [{
+      view: canvasTex.createView(), clearValue: { r: BG[0], g: BG[1], b: BG[2], a: 1 },
+      loadOp: 'clear', storeOp: 'store' }] });
+    cpass.setPipeline(pipeline);
+    cpass.setVertexBuffer(0, vb);
+    cpass.draw(3);
+    cpass.end();
+    device.queue.submit([enc.finish(), enc2.finish(), enc3.finish()]);
+    log('STEP submit-done');
+    try { await device.queue.onSubmittedWorkDone(); }
+    catch (e) { log('onSubmittedWorkDone rejected: ' + (e && e.message || e)); }
+    const scopeErr = await device.popErrorScope();
+    log('STEP popErrorScope-done');
+    if (scopeErr) r.errors.push('validation: ' + scopeErr.message);
     await readback.mapAsync(GPUMapMode.READ);
+    log('STEP mapAsync-done');
     const bytes = new Uint8Array(readback.getMappedRange());
     const px = (x, y) => { const o = (y * 640 + x) * 4;
-      return [bytes[o + 2], bytes[o + 1], bytes[o], bytes[o + 3]]; }; // BGRA -> RGBA
+      // Channel order depends on `format`: bgra8unorm reads back as
+      // BGRA, rgba8unorm as RGBA. Swizzling unconditionally (the old
+      // hardcoded BGRA assumption) swapped R/B on rgba8unorm devices.
+      return format === 'bgra8unorm'
+        ? [bytes[o + 2], bytes[o + 1], bytes[o], bytes[o + 3]]
+        : [bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]; };
     const tri = px(320, 210), bg = px(10, 10);
     r.pixelCheck = { centroid: tri, background: bg };
     r.ok = tri[0] > 200 && tri[1] < 60 && tri[2] < 60 &&
-           bg[0] < 60 && bg[1] < 80 && bg[2] > 10;
+           bg[0] < 60 && bg[1] < 80 && bg[2] > 10 && r.errors.length === 0;
+    if (r.errors.length) r.error = r.errors.join(' | '); // no silent zeros
     readback.unmap(); offTex.destroy();
     device.destroy();
-  } catch (e) { r.error = String(e && e.message || e); }
+  } catch (e) { r.error = String(e && e.message || e) + (e && e.stack ? ' | ' + e.stack.split('\n')[1] : ''); }
   return r;
 }
 
@@ -146,6 +181,7 @@ log('webgl2: ok=' + result.webgl2.ok + ' error=' + (result.webgl2.error || 'none
 log('webgpu: running…');
 result.webgpu = await drawWebGPU();
 log('webgpu: ok=' + result.webgpu.ok + ' error=' + (result.webgpu.error || 'none') +
+    ' errors=' + JSON.stringify(result.webgpu.errors || []) +
     ' pixels=' + JSON.stringify(result.webgpu.pixelCheck));
 window.__lumenTriangle__ = result;
 log('TRIANGLE_JSON: ' + JSON.stringify(result));
