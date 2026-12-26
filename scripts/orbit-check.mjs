@@ -46,6 +46,14 @@ await page.setViewport({ width: 960, height: 540 });
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
 await page.waitForFunction(() => window.__lumen && window.__lumen.frame >= 30, { timeout: 30000 });
 await new Promise((r) => setTimeout(r, 400));
+// Index regression (Brady 8084517186): demo boxGeometry used
+// base = pos.length / 3 on a 6-floats-per-vertex interleaved array,
+// so faces 1-5 indexed the wrong vertices / past the 24-vertex array
+// and only +Z/+X/+Y ever drew. __lumenBox must report max index 23
+// and all 6 distinct normals in the expanded draw buffer.
+const boxGeoCheck = await page.evaluate(() => window.__lumenBox);
+const boxGeoOk = boxGeoCheck && boxGeoCheck.maxIndex === 23 && boxGeoCheck.distinctNormals === 6;
+console.log('box-geometry', JSON.stringify(boxGeoCheck), boxGeoOk ? 'PASS' : 'FAIL');
 // Count distinct flat-shaded box tones: orange/yellow pixels (r high,
 // g mid, b low) grouped by /16 quantization; >=2 groups with >=200 px
 // each means front + side faces both rasterized with different normals.
@@ -98,8 +106,8 @@ async function arrowPolar(key, count) {
 await arrowPolar('ArrowDown', 2); await record('polar-arrowdown-2x-bottom');
 await arrowPolar('ArrowUp', 4); await record('polar-arrowup-4x-top');
 const orbited = stops.filter((s) => s.name.startsWith('azimuth-after') || s.name.startsWith('polar-'));
-const pass = stops.every((s) => s.ok) && orbited.every((s) => s.boxPixels > 500 && s.distinctTones >= 2);
-const report = { pass, stops };
+const pass = boxGeoOk && stops.every((s) => s.ok) && orbited.every((s) => s.boxPixels > 500 && s.distinctTones >= 2);
+const report = { pass, boxGeometry: boxGeoCheck, stops };
 writeFileSync(outPath, JSON.stringify(report, null, 2));
 await browser.close(); server.close();
 console.log('orbit-check', pass ? 'PASS' : 'FAIL');

@@ -57,7 +57,10 @@ function boxGeometry(hx, hy, hz) {
     [[0,-1,0], [[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[-hx,-hy,-hz]]],
   ];
   for (const [n, corners] of faces) {
-    const base = pos.length / 3;
+    // Interleaved position+normal: 6 floats per vertex, so the vertex
+    // base is pos.length / 6, not / 3 (Brady 8084517186: /3 indexed
+    // faces past the 24-vertex array — only +Z/+X/+Y ever drew).
+    const base = pos.length / 6;
     for (const c of corners) { pos.push(...c, ...n); }
     idx.push(base, base+1, base+2, base, base+2, base+3);
   }
@@ -486,6 +489,13 @@ else {
   }
   function initMeshes() {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
+    // Regression guard for Brady 8084517186 (base = pos.length/3 vs /6):
+    // publish index/normal sanity of the indexed box so orbit-check can
+    // assert all 6 faces are actually in the expanded draw buffer.
+    const drawnNormals = new Set();
+    for (const idx of boxGeo.indices)
+      drawnNormals.add([boxGeo.positions[idx * 6 + 3], boxGeo.positions[idx * 6 + 4], boxGeo.positions[idx * 6 + 5]].join(','));
+    window.__lumenBox = { maxIndex: Math.max(...boxGeo.indices), distinctNormals: drawnNormals.size };
     // Box only, non-indexed: Brady's iPhone run 8077319456 on 8fc2ff8
     // named shadow-box:drawElements (all setup drains clean) plus a
     // second 0x502 (box) in the main pass, while shadow-quad, quad and
