@@ -54,12 +54,12 @@ await new Promise((r) => setTimeout(r, 400));
 const boxGeoCheck = await page.evaluate(() => window.__lumenBox);
 const boxGeoOk = boxGeoCheck && boxGeoCheck.maxIndex === 23 && boxGeoCheck.distinctNormals === 6;
 console.log('box-geometry', JSON.stringify(boxGeoCheck), boxGeoOk ? 'PASS' : 'FAIL');
-// Count distinct flat-shaded box tones: orange/yellow pixels (r high,
-// g mid, b low) grouped by /16 quantization; >=2 groups with >=200 px
-// each means front + side faces both rasterized with different normals.
-// Window is g<245/b<160: the bright +Y face (g 230, b 142) sits above
-// the old g<225/b<140 caps and was excluded from boxPixels, so counts
-// under-read exactly the face a polar stop proves.
+// Count distinct flat-shaded box tones: saturated per-face pixels
+// (#129/#120 face colors: min channel <= 90, max >= 170, grouped by /16
+// quantization, >=200 px per group). >=2 groups means front + side
+// faces both rasterized with different colors/normals. The previous
+// orange-only window (r high, g mid, b low) missed green/blue/cyan
+// faces entirely once the box went per-face.
 const sample = () => page.evaluate(() => {
   const c = document.querySelector('#gl');
   const tmp = document.createElement('canvas'); tmp.width = c.width; tmp.height = c.height;
@@ -68,7 +68,7 @@ const sample = () => page.evaluate(() => {
   const groups = new Map();
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], g = d[i + 1], b = d[i + 2];
-    if (r > 150 && g > 90 && g < 245 && b < 160 && r - b > 50) {
+    if (Math.min(r, g, b) <= 90 && Math.max(r, g, b) >= 170) {
       const k = `${r >> 4},${g >> 4},${b >> 4}`;
       groups.set(k, (groups.get(k) || 0) + 1);
     }
