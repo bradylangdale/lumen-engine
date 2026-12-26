@@ -144,8 +144,10 @@ async function run(browser, name, viewport) {
     if (P.warm < 1000) entry.failures.push(`warm box pixels=${P.warm} < 1000`);
     if (P.teal < 1000) entry.failures.push(`teal quad pixels=${P.teal} < 1000`);
     if (P.ground < 1000) entry.failures.push(`ground pixels=${P.ground} < 1000`);
-    if (P.groundBBox.n && P.groundBBox.y[0] < 0.5 * P.height)
-      entry.failures.push(`ground top y=${P.groundBBox.y[0]} < ${0.5 * P.height} (covers box/quad)`);
+    // Relative: phone buffer is DPR-scaled (~716x402 vs desktop 960x540),
+    // so an absolute 300px top fails a correctly-sized phone canvas.
+    if (P.groundBBox.n && P.groundBBox.y[0] < 0.55 * P.height)
+      entry.failures.push(`ground top y=${P.groundBBox.y[0]} < ${Math.round(0.55 * P.height)} (covers box/quad)`);
     if (P.groundLumMax - P.groundLumMin < 40)
       entry.failures.push(`ground luminance range=${P.groundLumMin}-${P.groundLumMax} < 40 (no shadow contrast)`);
     if (P.groundShadowed < 10)
