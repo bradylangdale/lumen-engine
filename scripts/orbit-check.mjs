@@ -86,7 +86,11 @@ await record('azimuth-0-initial');
 const canvas = await page.$('#gl');
 const box = await canvas.boundingBox();
 async function drag(dx) {
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  // Drag inside the viewport: the 896x504 canvas starts below the
+  // header, so boundingBox centre y can sit past the 540px viewport
+  // and the mouse never lands on the canvas. y=box.y+120 is on the
+  // canvas and inside the viewport; horizontal drag only moves azimuth.
+  const x = box.x + box.width / 2, y = box.y + 120;
   await page.mouse.move(x, y); await page.mouse.down();
   for (let i = 1; i <= 10; i++) { await page.mouse.move(x + (dx * i) / 10, y); await new Promise((r) => setTimeout(r, 30)); }
   await page.mouse.up(); await new Promise((r) => setTimeout(r, 500));

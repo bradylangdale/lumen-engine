@@ -7,7 +7,7 @@
      (fetch + accessor decode, POSITION/NORMAL/indices, PBR factors)
      from packages/engine/fixtures/suzanne.gltf, placed left of the
      cube at x=-1.6 in a violet metallic PBR material (metalness
-     0.8, roughness 0.35) — on a ground plane, orbit camera,
+     0.3, roughness 0.5) — on a ground plane, orbit camera,
      forward+ plan (depth pre-pass on Tier 0), ACES LDR output,
      8 clustered point lights (#44/#61, ring repositioned within
      radius 2.5 of the geometry — the engine helper's z=-5..-8 ring
@@ -46,8 +46,8 @@ x&nbsp;=&nbsp;1.6, and the <b>Blender monkey</b> (Suzanne, CC0
 Khronos glTF-Sample-Assets) is loaded by a real glTF 2.0 loader from
 <code>packages/engine/fixtures/suzanne.gltf</code> and placed left of the
 cube at x&nbsp;=&nbsp;-1.6, standing on the ground plane in a violet
-metallic PBR material (baseColor 0.72, 0.18, 0.85; metalness 0.8,
-roughness 0.35). Both sit on a ground plane lit by the same 8 clustered
+metallic PBR material (baseColor 0.55, 0.10, 0.90; metalness 0.3,
+roughness 0.5). Both sit on a ground plane lit by the same 8 clustered
 point lights (#44/#61) plus a key directional light whose shadow map
 casts their shadows on the ground. Forward+ with depth pre-pass on
 Tier 0 (WebGL2), ACES tonemap baked into the fragment shader, HDR
@@ -132,7 +132,7 @@ const groundIndices = new Uint16Array([0,2,1, 0,3,2]);
 const MONKEY_SCALE = 0.6; // Suzanne spans ±1.34 x / -0.97..0.95 y raw
 const MONKEY_X = -1.6; // left of the cube (default camera looks from +Z, screen-left is -X)
 // Violet metallic PBR — distinct from every box face and the teal quad.
-const MONKEY_MATERIAL = { baseColor: [0.72, 0.18, 0.85], metalness: 0.8, roughness: 0.35 };
+const MONKEY_MATERIAL = { baseColor: [0.55, 0.10, 0.90], metalness: 0.3, roughness: 0.5 };
 function gltfFail(msg) { throw new Error('gltf: ' + msg); }
 function decodeBase64Uri(uri) {
   const m = /^data:[^,]*;base64,(.*)$/.exec(uri);

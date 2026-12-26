@@ -66,8 +66,8 @@ async function webgl2Lane() {
     if (monkey?.name !== 'Suzanne') fail(`webgl2: monkey=${JSON.stringify(monkey)} (loader did not publish Suzanne)`);
     if (monkey?.vertexCount !== 11808) fail(`webgl2: monkey vertexCount=${monkey?.vertexCount} != 11808`);
     if (monkey?.triangleCount !== 3936) fail(`webgl2: monkey triangleCount=${monkey?.triangleCount} != 3936`);
-    if (monkey?.material?.metalness !== 0.8 || monkey?.material?.roughness !== 0.35)
-      fail(`webgl2: monkey material=${JSON.stringify(monkey?.material)} != violet metalness 0.8 / roughness 0.35`);
+    if (monkey?.material?.metalness !== 0.3 || monkey?.material?.roughness !== 0.5)
+      fail(`webgl2: monkey material=${JSON.stringify(monkey?.material)} != violet metalness 0.3 / roughness 0.5`);
     if (monkey?.offset?.[0] !== -1.6) fail(`webgl2: monkey offset=${JSON.stringify(monkey?.offset)} (expected x=-1.6, left of cube)`);
     if (pixelCheck?.error) fail(`webgl2: readPixels ${pixelCheck.error}`);
     else if (pixelCheck.nonClearPixels < 100) fail(`webgl2: only ${pixelCheck.nonClearPixels} non-clear pixels — blank/one-triangle frame`);
