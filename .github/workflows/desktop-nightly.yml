@@ -26,7 +26,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: dev
+          fetch-depth: 0
+
+      # #96: `dev` was never created, so `ref: dev` failed every run at
+      # checkout (git fetch dev*: exit 1, run 51765198844). Self-heal:
+      # check out dev if it exists, else create it from main and push.
+      - name: Ensure dev branch exists
+        run: |
+          if git ls-remote --exit-code --heads origin dev >/dev/null 2>&1; then
+            git checkout -b dev origin/dev
+          else
+            git checkout main
+            git branch dev origin/main
+            git push origin dev
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -77,13 +90,39 @@ jobs:
             gh issue create --title "$title" --label "nightly,priority:p1" --body "$body"
           fi
 
-      - name: Open/update dev -> main promotion PR
+      # Merge gate (#90): promotion requires the latest CI run AND
+      # the latest Visual gate run on `dev` to both be `success`
+      # (gate order: unit -> integration -> visual -> nightly).
+      # A missing run blocks promotion too — no Visual gate run
+      # yet means PR #99 has not landed on `dev`. This step never
+      # fails the job; it reports `green` via its output so the
+      # promotion step below can be gated on it.
+      - name: Merge gate — require green CI + Visual gate on dev
+        id: merge-gate
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          green=true
+          ci_run=$(gh run list --workflow "CI" --branch dev --limit 1 --json conclusion,url --jq '.[0] // empty' 2>/dev/null || true)
+          vis_run=$(gh run list --workflow "Visual gate" --branch dev --limit 1 --json conclusion,url --jq '.[0] // empty' 2>/dev/null || true)
+          echo "CI run on dev: ${ci_run:-none}"
+          echo "Visual gate run on dev: ${vis_run:-none}"
+          [ -n "$ci_run" ] || green=false
+          [ -n "$vis_run" ] || green=false
+          case "$ci_run" in *'"conclusion":"success"'*) ;; *) green=false;; esac
+          case "$vis_run" in *'"conclusion":"success"'*) ;; *) green=false;; esac
+          echo "green=$green" >> "$GITHUB_OUTPUT"
+          echo "CI_URL=$(echo "$ci_run" | jq -r '.url // empty')" >> "$GITHUB_OUTPUT"
+          echo "VISUAL_URL=$(echo "$vis_run" | jq -r '.url // empty')" >> "$GITHUB_OUTPUT"
+
+      - name: Open/update dev -> main promotion PR
+        if: success() && steps.merge-gate.outputs.green == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           existing=$(gh pr list --base main --head dev --state open --json number --jq '.[0].number // empty')
-          body="Nightly promotion: desktop nightly green on \`dev\` (run ${{ github.run_id }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}). Reviewer: Brady — approve/merge to land \`dev\` on \`main\`. Android nightly runs on \`dev\` separately (android-nightly.yml)."
+          body="Nightly promotion: desktop nightly green on \`dev\` (run ${{ github.run_id }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}). Merge gate (#90) green: CI ${{ steps.merge-gate.outputs.CI_URL }} + Visual gate ${{ steps.merge-gate.outputs.VISUAL_URL }}. Reviewer: Brady — approve/merge to land \`dev\` on \`main\`. Android nightly runs on \`dev\` separately (android-nightly.yml)."
           if [ -n "$existing" ]; then
             gh pr comment "$existing" --body "$body"
           else

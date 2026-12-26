@@ -6,7 +6,13 @@
 > what is done, what is next, and what is missing without opening
 GitHub. Companion to [ROADMAP.md](ROADMAP.md) (milestone narrative)
 and [SCOPE.md](SCOPE.md) (exit criteria). Last updated:
-2026-12-25 02:33 CST by lumen-pm (sweep: testing overhaul filed — decision #86 + build issues #87–#90, #87 Ready; PR #85 PBR-box-visible head 7fcbab8 reviewer `Approved:`, PM holding final approval; PR #81 head e65c010 vision-check harness landed, PM opinion posted; PR #83 head e9b6f98 unchanged).
+2026-12-25 17:15 CST by lumen-pm (decision: Brady picked B on the
+#82 real-device leg — #81 head 55822af and #83 head d9dd2bd both
+hold on binary approval until an iPhone Chrome screenshot/screencap
++ `__lumen` counters labelled real-device land; losing option A
+(waive headless phone-viewport evidence) backlogged, revisitable
+without re-debate. `PM decision:` recorded on #82, #81, #83).
+2026-12-25 07:24 CST by lumen-pm (sweep: PR #102 docs sweep merged 13:22Z, Board → Done; PR #99 head 32e1b94 reviewer `Approved:` + CI green, visual-gate desktop + phone both PASS diff 0.000000 (phone #gl-element capture fixed HUD drift, golden re-seeded two-capture stability 0) — PM opinion meets standards on #89 acceptance, binary-approved as `bradylangdale` (`reviewDecision=APPROVED`); PR #81 head 95b5ea4 reviewer `Approved:` (13:00Z, confirmed 13:08Z/13:23Z) + CI green, PM opinion narrowed to the real-device leg only (physical phone, Chrome Android + second mobile browser, counters labelled real-device) — no binary approval yet; PR #83 head d9dd2bd reviewer `Approved:` + CI green, PM opinion does not meet yet on #82 real-device iPhone leg only; all open issues already triaged with labels/milestone, no untriaged cards).
 
 ## How PM keeps this alive (the rule Brady enforced)
 
@@ -93,9 +99,11 @@ only (geometry tests, not a demo proof). No new driver: reuse
 |---|---|---|---|---|
 | #86 decision: testing tiers + screenshot policy | Unit (vitest) / integration (headless Chrome) / visual (golden diff) tiers; screenshots on the PR, not in the repo (goldens under `tests/visual/golden/` only, `evidence/` git-ignored) | p1 | — (Brady) | Backlog |
 | #87 Truthful `__lumen` counters | Count real main-pass `drawElements`, shadow pass excluded, GL-error surfacing, grep-clean no literals, main 2/14 vs PR #85 3/16 reconciliation | p0 | — | **Ready** (dependency head) |
-| #88 Integration pixel test | `readPixels`: box warm-lit cluster, quad teal cluster, ground shadow contrast, coverage a single triangle cannot satisfy, negative control | p0 | #87 | Backlog |
+| #93 Harness: one launch profile for WebGL2 + WebGPU | `scripts/harness.mjs` flag profiles as constants + `launchOptions()`; adapter truth (`adapter.info` + `isFallbackAdapter` + `powerPreference`, `requestAdapter()` retry with explicit reason, never bare "no WebGPU"); WebGL2 `getError()` drain + `webglcontextlost` handling; `uncaptured-error` + error scopes + `mapAsync` readback; `demo-check.mjs` proves both lanes in one run | p0 | #87 | **Done** — merged via PR #94 (`b3effa1`); verified live 2026-12-25 on main: `node --test scripts/harness.test.mjs` 9/9 pass, `demo-check.mjs --profile webgpu` exit 0 — WebGL2 fps 56, drawCalls 3, triangles 16, ok, 339,385 non-clear px / 280 distinct colours; WebGPU swiftshader, readback `[1,2,3,4]`, no errors |
+| #88 Integration pixel test | `readPixels`: box warm-lit cluster, quad teal cluster, ground shadow contrast, coverage a single triangle cannot satisfy, negative control | p0 | #87 | **Done** — merged via PR #98 (`ad6900f`); verified live 2026-12-25 on main (`a2a99cc`): `node scripts/integration-check.mjs` exit 0 — desktop 960×540 + phone 390×844 DPR 2 both pass (frame 30, fps 62/65, drawCalls 3, triangles 16, shadow true; warm 10816/5854, teal 34784/19321, ground 192091/106534 px, non-background 45.96%, ground lum p90 216.3, shadowed 6125/3395), second desktop run pixel-identical (determinism), `--drop-ground` negative control exit 1 (drawCalls 2, triangles 14, ground 0). CI `integration` job SUCCESS on `a2a99cc` (run 51800532916) |
 | #89 PR visual gate | Golden diff (`pixelmatch` 0.1, <0.1%), two-capture stability before first baseline, screenshot + diff posted in PR + artifacts | p0 | #88 | Backlog |
 | #90 Merge gate | Per-PR render job; `dev -> main` promotion gated on visual green; nightly = regression only | p1 | #89 | Backlog |
+| #100 PBR box invisible on iPhone (box past fold, inverted shadow, WebGPU unclear) | viewport meta + DPR-aware `fitCanvas` (buffer = CSS box × DPR cap 2, aspect from real buffer); shadow lit iff `stored >= d - 0.003`; `__lumenWebGPUProbe` adapter truth (retry, `adapter.info`, fallback flag) surfaced on the tier1 button | p0 | #88 | **Done** — box via PR #105 (`f3082f7`); shadow via PR #101 (`366143d`); verified live 2026-12-25 on main (`b841433`): `integration-check.mjs` exit 0 — phone 390×844 DPR 2, buffer 716×402 = 358 CSS px × 2, warm 5854 px bbox x 319–396 inside viewport, fps 60, drawCalls 3, triangles 16, shadow true; desktop warm 10816, fps 59; `demo-check.mjs --profile webgpu` exit 0 — WebGL2 fps 58, 339,385 non-clear px, WebGPU swiftshader present, device true, readback `[1,2,3,4]` |
 
 Defaults carried in #87–#90 (puppeteer-core + SwiftShader +
 pixelmatch, screenshots on the PR, nightly regression only) so work
