@@ -52,14 +52,17 @@ await new Promise((r) => setTimeout(r, 400));
 // and only +Z/+X/+Y ever drew. __lumenBox must report max index 23
 // and all 6 distinct normals in the expanded draw buffer.
 const boxGeoCheck = await page.evaluate(() => window.__lumenBox);
-const boxGeoOk = boxGeoCheck && boxGeoCheck.maxIndex === 23 && boxGeoCheck.distinctNormals === 6;
+const boxGeoOk = boxGeoCheck && boxGeoCheck.maxIndex === 23 && boxGeoCheck.distinctNormals === 6 && boxGeoCheck.distinctFaceColors === 6;
 console.log('box-geometry', JSON.stringify(boxGeoCheck), boxGeoOk ? 'PASS' : 'FAIL');
-// Count distinct flat-shaded box tones: orange/yellow pixels (r high,
-// g mid, b low) grouped by /16 quantization; >=2 groups with >=200 px
-// each means front + side faces both rasterized with different normals.
-// Window is g<245/b<160: the bright +Y face (g 230, b 142) sits above
-// the old g<225/b<140 caps and was excluded from boxPixels, so counts
-// under-read exactly the face a polar stop proves.
+// Count distinct flat-shaded box tones: #129 per-face colors (+Z red,
+// -Z green, +X blue, -X yellow, +Y magenta, -Y cyan) — a pixel counts
+// as box iff it is strongly saturated (some channel <= 90, another
+// >= 170), which separates every face color from the desaturated
+// ground, the teal quad, and the dark background. Grouped by /16
+// quantization; >=2 groups with >=200 px each means front + side
+// faces both rasterized with different face colors. (Pre-#129 this
+// was an orange/yellow window tuned to the uniform [0.9,0.45,0.1]
+// box, which only the yellow face still matched.)
 const sample = () => page.evaluate(() => {
   const c = document.querySelector('#gl');
   const tmp = document.createElement('canvas'); tmp.width = c.width; tmp.height = c.height;
@@ -68,7 +71,7 @@ const sample = () => page.evaluate(() => {
   const groups = new Map();
   for (let i = 0; i < d.length; i += 4) {
     const r = d[i], g = d[i + 1], b = d[i + 2];
-    if (r > 150 && g > 90 && g < 245 && b < 160 && r - b > 50) {
+    if (Math.min(r, g, b) <= 90 && Math.max(r, g, b) >= 170) {
       const k = `${r >> 4},${g >> 4},${b >> 4}`;
       groups.set(k, (groups.get(k) || 0) + 1);
     }

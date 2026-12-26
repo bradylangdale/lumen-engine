@@ -65,11 +65,17 @@ const PIXEL_SCAN = () => {
   const buf = new Uint8Array(W * H * 4);
   gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
   const isBg = (r, g, b) => r < 40 && g < 50 && b < 80; // clear (0.02,0.04,0.12)
-  const isWarm = (r, g, b) => r > 200 && g > 170 && g < 240 && b < 160;
+  // #129: box is per-face colored (+Z red, -Z green, +X blue, -X
+  // yellow, +Y magenta, -Y cyan), so no single hue window fits — a
+  // strongly saturated pixel (some channel <= 90, another >= 170)
+  // separates all six face colors from the desaturated ground, the
+  // teal quad, and the dark background. (Pre-#129: warm orange
+  // window r>200/g 170-240/b<160, tuned to [0.9,0.45,0.1].)
+  const isBox = (r, g, b) => Math.min(r, g, b) <= 90 && Math.max(r, g, b) >= 170;
   const isTeal = (r, g, b) => r < 180 && g > 210 && b > 200;
   const isGround = (r, g, b) => r > 150 && r < 230 && g > 150 && g < 230 && b > 150 && b < 230;
-  let warm = 0, teal = 0, ground = 0, nonBg = 0;
-  const bbox = { warm: [], teal: [], ground: [] };
+  let box = 0, teal = 0, ground = 0, nonBg = 0;
+  const bbox = { box: [], teal: [], ground: [] };
   const groundLum = [];
   const corner = (x, y) => { const i = (y * W + x) * 4; return [buf[i], buf[i + 1], buf[i + 2]]; };
   for (let y = 0; y < H; y++) {
@@ -77,7 +83,7 @@ const PIXEL_SCAN = () => {
       const i = (y * W + x) * 4, r = buf[i], g = buf[i + 1], b = buf[i + 2];
       const py = H - 1 - y; // page y
       if (!isBg(r, g, b)) nonBg++;
-      if (isWarm(r, g, b)) { warm++; bbox.warm.push([x, py]); }
+      if (isBox(r, g, b)) { box++; bbox.box.push([x, py]); }
       if (isTeal(r, g, b)) { teal++; bbox.teal.push([x, py]); }
       if (isGround(r, g, b)) { ground++; bbox.ground.push([x, py]); groundLum.push((r + g + b) / 3); }
     }
@@ -93,9 +99,9 @@ const PIXEL_SCAN = () => {
   const p90 = groundLum.length ? groundLum[Math.ceil(0.9 * (groundLum.length - 1))] : 0;
   const shadowed = groundLum.filter((l) => l < 180).length; // shadowed vs lit (199-218) ground
   return {
-    width: W, height: H, warm, teal, ground, nonBg,
+    width: W, height: H, box, teal, ground, nonBg,
     nonBgPct: +(100 * nonBg / (W * H)).toFixed(2),
-    warmBBox: bb(bbox.warm), tealBBox: bb(bbox.teal), groundBBox: bb(bbox.ground),
+    boxBBox: bb(bbox.box), tealBBox: bb(bbox.teal), groundBBox: bb(bbox.ground),
     groundLumP10: +p10.toFixed(1), groundLumP90: +p90.toFixed(1),
     groundLumSpread: +(p90 - p10).toFixed(1),
     groundLumMin: groundLum.length ? +groundLum[0].toFixed(1) : 0,
@@ -141,7 +147,7 @@ async function run(browser, name, viewport) {
     if (L.triangles !== 16) entry.failures.push(`triangles=${L.triangles} != 16`);
     if (L.shadow !== true) entry.failures.push(`shadow=${L.shadow} != true`);
     if (L.ok !== true) entry.failures.push(`ok=${L.ok} != true (error=${L.error ?? 'none'})`);
-    if (P.warm < 1000) entry.failures.push(`warm box pixels=${P.warm} < 1000`);
+    if (P.box < 1000) entry.failures.push(`box face pixels=${P.box} < 1000`);
     if (P.teal < 1000) entry.failures.push(`teal quad pixels=${P.teal} < 1000`);
     if (P.ground < 1000) entry.failures.push(`ground pixels=${P.ground} < 1000`);
     // Relative: phone buffer is DPR-scaled (~716x402 vs desktop 960x540),
@@ -195,8 +201,8 @@ try {
   if (determinism && !dropGround) {
     const again = await run(browser, 'desktop-again', { width: 1280, height: 800 });
     const a = results[0].pixels, b = again.pixels;
-    again.failures.push(...(a && b && (a.warm !== b.warm || a.teal !== b.teal || a.ground !== b.ground)
-      ? [`determinism: run1 warm=${a.warm} teal=${a.teal} ground=${a.ground} vs run2 warm=${b.warm} teal=${b.teal} ground=${b.ground}`] : []));
+    again.failures.push(...(a && b && (a.box !== b.box || a.teal !== b.teal || a.ground !== b.ground)
+      ? [`determinism: run1 box=${a.box} teal=${a.teal} ground=${a.ground} vs run2 box=${b.box} teal=${b.teal} ground=${b.ground}`] : []));
     again.ok = again.failures.length === 0;
     results.push(again);
   }
