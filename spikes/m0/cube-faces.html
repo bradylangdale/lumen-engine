@@ -1,0 +1,130 @@
+<!doctype html>
+<!-- Cube face-color test (#116 back-faces follow-up): one unit cube, six
+     faces each a DIFFERENT known flat color, no lighting. Camera presets
+     look straight at each face; the harness (scripts/cube-faces-check.mjs)
+     drives setFace(), readPixels the frame, and screenshots each view.
+     Face table order mirrors apps/web/demo.html boxGeometry():
+       +Z front red, -Z back green, +X right blue,
+       -X left yellow, +Y top magenta, -Y bottom cyan.
+     Interleaved position+color (6 floats/vertex), Uint16 indices.
+     Debug contract: window.__lumenCubeFaces = { ready, face, glError }
+     after each draw; setFace(name) redraws once for that face. -->
+<html lang="en"><head><meta charset="utf-8"><title>Lumen M0 — cube faces</title>
+<style>body{font:14px/1.5 system-ui;margin:1rem}canvas{display:block;background:#000}</style></head>
+<body>
+<h1>Lumen M0 — cube, one known color per face</h1>
+<canvas id="gl" width="480" height="480"></canvas>
+<pre id="out">running…</pre>
+<script type="module">
+const out = document.querySelector('#out');
+const log = (...a) => { out.textContent += '\n' + a.join(' '); };
+// Face colors: distinct primaries / secondaries, exact 0/1 channels so a
+// readPixels assertion can be exact (no tonemap, no lighting).
+const FACE_COLORS = {
+  '+Z': [1, 0, 0], '-Z': [0, 1, 0], '+X': [0, 0, 1],
+  '-X': [1, 1, 0], '+Y': [1, 0, 1], '-Y': [0, 1, 1],
+};
+function cubeGeometry(h) {
+  const pos = [], col = [], idx = [];
+  const faces = [
+    ['+Z', [0,0,1],  [[-h,-h,h],[h,-h,h],[h,h,h],[-h,h,h]]],
+    ['-Z', [0,0,-1], [[h,-h,-h],[-h,-h,-h],[-h,h,-h],[h,h,-h]]],
+    ['+X', [1,0,0],  [[h,-h,h],[h,-h,-h],[h,h,-h],[h,h,h]]],
+    ['-X', [-1,0,0], [[-h,-h,-h],[-h,-h,h],[-h,h,h],[-h,h,-h]]],
+    ['+Y', [0,1,0],  [[-h,h,h],[h,h,h],[h,h,-h],[-h,h,-h]]],
+    ['-Y', [0,-1,0], [[h,-h,-h],[h,-h,h],[-h,-h,h],[-h,-h,-h]]],
+  ];
+  for (const [name, n, corners] of faces) {
+    const base = pos.length / 3;
+    for (const c of corners) { pos.push(...c); col.push(...FACE_COLORS[name]); }
+    idx.push(base, base+1, base+2, base, base+2, base+3);
+  }
+  // Interleave position+color: 6 floats/vertex.
+  const interleaved = new Float32Array(pos.length * 2);
+  for (let v = 0; v < pos.length / 3; v++)
+    interleaved.set([...pos.slice(v*3, v*3+3), ...col.slice(v*3, v*3+3)], v * 6);
+  return { data: interleaved, indices: new Uint16Array(idx) };
+}
+function lookAt(eye, target, up) {
+  const sub = (a,b) => a.map((v,i) => v-b[i]);
+  const norm = v => { const l = Math.hypot(...v); return v.map(x => x/l); };
+  const f = norm(sub(target, eye));
+  const r = norm([f[1]*up[2]-f[2]*up[1], f[2]*up[0]-f[0]*up[2], f[0]*up[1]-f[1]*up[0]]);
+  const u = [r[1]*f[2]-r[2]*f[1], r[2]*f[0]-r[0]*f[2], r[0]*f[1]-r[1]*f[0]];
+  const m = new Float32Array(16);
+  m[0]=r[0]; m[4]=r[1]; m[8]=r[2]; m[1]=u[0]; m[5]=u[1]; m[9]=u[2];
+  m[2]=-f[0]; m[6]=-f[1]; m[10]=-f[2];
+  m[12]=-(r[0]*eye[0]+r[1]*eye[1]+r[2]*eye[2]);
+  m[13]=-(u[0]*eye[0]+u[1]*eye[1]+u[2]*eye[2]);
+  m[14]=f[0]*eye[0]+f[1]*eye[1]+f[2]*eye[2]; m[15]=1;
+  return m;
+}
+function perspective(fovY, aspect, near, far) {
+  const f = 1/Math.tan(fovY/2), m = new Float32Array(16);
+  m[0]=f/aspect; m[5]=f; m[10]=(far+near)/(near-far); m[11]=-1;
+  m[14]=2*far*near/(near-far); return m;
+}
+const gl = document.querySelector('#gl').getContext('webgl2', { preserveDrawingBuffer: true });
+if (!gl) { log('NO_WEBGL2'); window.__lumenCubeFaces = { ready: false, error: 'no webgl2' }; }
+else {
+  const vs = `attribute vec3 position; attribute vec3 faceColor;
+    uniform mat4 viewProj; varying vec3 vColor;
+    void main(){ vColor = faceColor; gl_Position = viewProj * vec4(position, 1.0); }`;
+  const fs = `precision highp float; varying vec3 vColor;
+    void main(){ gl_FragColor = vec4(vColor, 1.0); }`;
+  const prog = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    gl.attachShader(prog, s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) log('SHADER', gl.getShaderInfoLog(s));
+  }
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const geo = cubeGeometry(0.5);
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, geo.data, gl.STATIC_DRAW);
+  const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, geo.indices, gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'position');
+  const aCol = gl.getAttribLocation(prog, 'faceColor');
+  const uVP = gl.getUniformLocation(prog, 'viewProj');
+  gl.enable(gl.DEPTH_TEST);
+  gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+  const DIST = 2.5; // close enough that the straight-on face covers ~12% of the frame
+  const VIEWS = {
+    '+Z': { eye: [0, 0, DIST], up: [0, 1, 0] },
+    '-Z': { eye: [0, 0, -DIST], up: [0, 1, 0] },
+    '+X': { eye: [DIST, 0, 0], up: [0, 1, 0] },
+    '-X': { eye: [-DIST, 0, 0], up: [0, 1, 0] },
+    '+Y': { eye: [0, DIST, 0], up: [0, 0, -1] },
+    '-Y': { eye: [0, -DIST, 0], up: [0, 0, 1] },
+  };
+  function draw(face) {
+    const v = VIEWS[face];
+    const vp = (() => {
+      const view = lookAt(v.eye, [0,0,0], v.up);
+      const proj = perspective(Math.PI/3, gl.canvas.width / gl.canvas.height, 0.1, 100);
+      const o = new Float32Array(16);
+      for (let c=0;c<4;c++) for (let r=0;r<4;r++) {
+        let s=0; for (let k=0;k<4;k++) s += proj[k*4+r]*view[c*4+k]; o[c*4+r]=s;
+      }
+      return o;
+    })();
+    gl.clearColor(0.02, 0.04, 0.12, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix4fv(uVP, false, vp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 24, 12);
+    gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aCol);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.drawElements(gl.TRIANGLES, geo.indices.length, gl.UNSIGNED_SHORT, 0);
+    let err = null; while ((err = gl.getError()) !== gl.NO_ERROR) {}
+    window.__lumenCubeFaces = { ready: true, face, glError: err === gl.NO_ERROR ? null : '0x' + err.toString(16) };
+    log('FACE ' + face + ' drawn, glError=' + window.__lumenCubeFaces.glError);
+  }
+  window.__lumenCubeFacesSet = (face) => { if (VIEWS[face]) draw(face); };
+  draw('+Z'); // initial view
+  log('READY');
+}
+</script>
+</body></html>

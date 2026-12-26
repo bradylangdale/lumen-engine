@@ -1,0 +1,108 @@
+{
+  "when": "2026-12-26T05:47:11.223Z",
+  "faces": {
+    "+Z": {
+      "color": [
+        255,
+        0,
+        0
+      ],
+      "centerPixel": [
+        255,
+        0,
+        0,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    },
+    "-Z": {
+      "color": [
+        0,
+        255,
+        0
+      ],
+      "centerPixel": [
+        0,
+        255,
+        0,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    },
+    "+X": {
+      "color": [
+        0,
+        0,
+        255
+      ],
+      "centerPixel": [
+        0,
+        0,
+        255,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    },
+    "-X": {
+      "color": [
+        255,
+        255,
+        0
+      ],
+      "centerPixel": [
+        255,
+        255,
+        0,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    },
+    "+Y": {
+      "color": [
+        255,
+        0,
+        255
+      ],
+      "centerPixel": [
+        255,
+        0,
+        255,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    },
+    "-Y": {
+      "color": [
+        0,
+        255,
+        255
+      ],
+      "centerPixel": [
+        0,
+        255,
+        255,
+        255
+      ],
+      "facePixels": 43264,
+      "fraction": 0.1878,
+      "glError": null,
+      "pass": true
+    }
+  },
+  "ok": true
+}
