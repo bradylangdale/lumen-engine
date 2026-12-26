@@ -61,7 +61,10 @@ def main():
             f"fps={fps_txt} drawCalls={r['draw_calls']}"
         )
         if not r["frames"]:
-            lines.append(f"{name}: FAIL frames>0 not met (Total frames rendered absent/0)")
+            if "Total frames rendered" not in text:
+                lines.append(f"{name}: FAIL frames>0 not met (no frame section in gfxinfo — window detached before dump; see --reset in android-nightly.yml)")
+            else:
+                lines.append(f"{name}: FAIL frames>0 not met (Total frames rendered absent/0)")
             ok = False
         if not r["fps"]:
             lines.append(f"{name}: FAIL fps>0 not met (no 90th/95th/99th percentile in gfxinfo)")
