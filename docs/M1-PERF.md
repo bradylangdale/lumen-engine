@@ -8,11 +8,15 @@ page + `window.__lumen*__` counters; Brady reports fps/draw-calls on
 iPhone (and desktop if useful); PM records the numbers here and
 closes the milestone.
 
-## Headless-verified (this branch, 2026-12-24)
+## Headless-verified (this branch, 2026-12-25)
 
 - `apps/web/demo.html` in headless Chrome (SwiftShader, WebGL 2.0):
-  34 frames, `__lumen = {fps: 60, drawCalls: 2, frame: 34,
-  triangles: 14}`, `DEMO_JSON`/`PERF_JSON` published at frame 30.
+  30 frames via `scripts/demo-check.mjs` (2026-12-25, main):
+  `__lumen = {fps: 58, drawCalls: 3, frame: 30, triangles: 16,
+  ok: true, shadow: true}`; pixelCheck 339,385 non-clear pixels / 280
+  distinct colours; WebGPU lane probe present (SwiftShader fallback,
+  high-performance, readback [1,2,3,4], no errors). `DEMO_JSON`/
+  `PERF_JSON` published at frame 30.
   SwiftShader fps is a software-render sanity number, not a device
   measurement — it proves the page runs, draws, and publishes the
   contract; it does not prove the ≥60 fps desktop budget.
@@ -21,15 +25,16 @@ closes the milestone.
   Tier 0 WebGL2 depth pre-pass + main, LDR ACES, 2 draw calls each;
   clustered lights over >1 cluster on both backends with identical
   assignment; cached #42 env feeds metal vs dielectric.
-- Draw calls: **2** (box 12 triangles + glTF quad 2 = 14) — well
-  under the <100 budget on both tiers, headless-verified.
+- Draw calls: **3** (box 12 + glTF quad 2 + ground 2 = 16 triangles,
+main pass only; shadow pass excluded) — well under the <100
+budget on both tiers, headless-verified 2026-12-25.
 
 ## Pending Brady manual run (M1 sign-off)
 
 | Device | Resolution | fps | draw calls | Date / notes |
 |---|---|---|---|---|
-| Desktop Chrome | 1080p | — | 2 (expected) | pending |
-| iPhone smoke | — | — | 2 (expected) | pending — labelled iPhone, not a mid-range Android proof |
+| Desktop Chrome | 1080p | — | 3 (expected) | pending |
+| iPhone smoke | — | — | 3 (expected) | pending — labelled iPhone, not a mid-range Android proof |
 
 Open `apps/web/demo.html`, wait for `PERF_JSON` in `#out`, then
 record `fps`/`drawCalls` from `window.__lumen` (fps, drawCalls,
