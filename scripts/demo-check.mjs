@@ -4,7 +4,9 @@
 //    __lumenFrame >= min-frames, then readPixels pixelCheck in-page
 //    (preserveDrawingBuffer:true on the canvas) — count non-clear-colour
 //    pixels and distinct colours; a single triangle / blank frame fails.
-//    __lumen must publish drawCalls===3, triangles===16, ok===true
+//    __lumen must publish drawCalls===4, triangles===3952, ok===true
+//    (box 12 + quad 2 + ground 2 + Suzanne monkey 3936), and
+//    window.__lumenMonkey must prove the glTF loader ran
 //    (ok present since #87; the getError drain is the page's own).
 //  WebGPU lane: load demo.html on the chosen WebGPU profile and call
 //    window.__lumenWebGPUProbe() — requestAdapter retry, adapter.info +
@@ -57,9 +59,16 @@ async function webgl2Lane() {
     record.lanes.webgl2 = { lumen, pixelCheck };
     if (!lumen || lumen.frame < minFrames) fail(`webgl2: frame=${lumen?.frame} < min ${minFrames}`);
     if (!(lumen?.fps > 0)) fail(`webgl2: fps=${lumen?.fps} not >0`);
-    if (lumen?.drawCalls !== 3) fail(`webgl2: drawCalls=${lumen?.drawCalls} != 3`);
-    if (lumen?.triangles !== 16) fail(`webgl2: triangles=${lumen?.triangles} != 16`);
+    if (lumen?.drawCalls !== 4) fail(`webgl2: drawCalls=${lumen?.drawCalls} != 4`);
+    if (lumen?.triangles !== 3952) fail(`webgl2: triangles=${lumen?.triangles} != 3952`);
     if (lumen?.ok !== true) fail(`webgl2: ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
+    const monkey = lumen?.monkey ?? null;
+    if (monkey?.name !== 'Suzanne') fail(`webgl2: monkey=${JSON.stringify(monkey)} (loader did not publish Suzanne)`);
+    if (monkey?.vertexCount !== 11808) fail(`webgl2: monkey vertexCount=${monkey?.vertexCount} != 11808`);
+    if (monkey?.triangleCount !== 3936) fail(`webgl2: monkey triangleCount=${monkey?.triangleCount} != 3936`);
+    if (monkey?.material?.metalness !== 0.3 || monkey?.material?.roughness !== 0.5)
+      fail(`webgl2: monkey material=${JSON.stringify(monkey?.material)} != violet metalness 0.3 / roughness 0.5`);
+    if (monkey?.offset?.[0] !== -1.6) fail(`webgl2: monkey offset=${JSON.stringify(monkey?.offset)} (expected x=-1.6, left of cube)`);
     if (pixelCheck?.error) fail(`webgl2: readPixels ${pixelCheck.error}`);
     else if (pixelCheck.nonClearPixels < 100) fail(`webgl2: only ${pixelCheck.nonClearPixels} non-clear pixels — blank/one-triangle frame`);
     else if (pixelCheck.distinctColours < 4) fail(`webgl2: only ${pixelCheck.distinctColours} distinct colours (clear + box + quad + shading expected)`);

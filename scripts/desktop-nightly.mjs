@@ -3,7 +3,7 @@
 // Chrome (SwiftShader on the runner) and read the page's debug contract.
 // window.__lumen is published every frame; wait until __lumenFrame >=
 // min-frames (default 30, the frame at which DEMO_JSON/PERF_JSON are
-// logged), then assert fps>0, drawCalls===3 and triangles===16 — the
+// logged), then assert fps>0, drawCalls===4 and triangles===3952 — the
 // exact debug contract (main pass: box 12 + glTF quad 2 + ground 2;
 // the shadow pass re-draws box+quad for depth only, not counted), not
 // the loose 1..100 budget: a single-triangle regression must fail, not
@@ -42,10 +42,10 @@ try {
   if (!lumen || lumen.frame < minFrames)
     record.failures.push(`frames=${lumen?.frame} < min ${minFrames}`);
   if (!lumen || !(lumen.fps > 0)) record.failures.push(`fps=${lumen?.fps} not >0`);
-  if (!lumen || !(lumen.drawCalls === 3))
-    record.failures.push(`drawCalls=${lumen?.drawCalls} != 3`);
-  if (!lumen || !(lumen.triangles === 16))
-    record.failures.push(`triangles=${lumen?.triangles} != 16`);
+  if (!lumen || !(lumen.drawCalls === 4))
+    record.failures.push(`drawCalls=${lumen?.drawCalls} != 4`);
+  if (!lumen || !(lumen.triangles === 3952))
+    record.failures.push(`triangles=${lumen?.triangles} != 3952`);
   if (!lumen || lumen.ok !== true)
     record.failures.push(`ok=${lumen?.ok} != true (error=${lumen?.error ?? 'none'})`);
   record.ok = record.failures.length === 0;

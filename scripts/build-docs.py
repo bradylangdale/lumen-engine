@@ -141,6 +141,14 @@ def theme_demos(out):
         dpath = out / dest
         dpath.parent.mkdir(parents=True, exist_ok=True)
         dpath.write_text(text)
+        # demo.html fetches suzanne.gltf (sibling fallback) when served
+        # from the themed copy — copy the fixture next to it so the
+        # loader resolves there too, not only from the repo root.
+        if src == "apps/web/demo.html":
+            for fixture_name in ("suzanne.gltf", "Suzanne.bin"):
+                src_fixture = ROOT / "packages/engine/fixtures" / fixture_name
+                if src_fixture.exists():
+                    shutil.copyfile(src_fixture, dpath.parent / fixture_name)
     return problems
 
 

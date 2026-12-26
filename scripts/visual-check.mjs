@@ -161,8 +161,8 @@ async function capture(browser, lane) {
     const L = entry.lumen || {};
     if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
     if (!(L.fps > 0)) entry.failures.push(`fps=${L.fps} not >0`);
-    if (L.drawCalls !== 3) entry.failures.push(`drawCalls=${L.drawCalls} != 3`);
-    if (L.triangles !== 16) entry.failures.push(`triangles=${L.triangles} != 16`);
+    if (L.drawCalls !== 4) entry.failures.push(`drawCalls=${L.drawCalls} != 4`);
+    if (L.triangles !== 3952) entry.failures.push(`triangles=${L.triangles} != 3952`);
     if (L.shadow !== true) entry.failures.push(`shadow=${L.shadow} != true`);
     if (spec.capture === 'element') {
       const el = await page.$('#gl');

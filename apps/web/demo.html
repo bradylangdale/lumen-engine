@@ -2,28 +2,38 @@
 <!-- M1-8 smoke demo (#46): one PBR box with per-face colors (#129,
      from PR #120: +Z red, -Z green, +X blue, -X yellow, +Y magenta,
      -Y cyan) + one glTF quad
-     (teal dielectric) on a ground plane, orbit camera, forward+ plan
-     (depth pre-pass on Tier 0), ACES LDR output, 8 clustered point
-     lights (#44/#61, ring repositioned within radius 2.5 of the
-     geometry — the engine helper's z=-5..-8 ring never reached the
-     scene from this camera, so only the flat env term showed),
-     a uniform HDR env term (#42 smokeEnvSource, radiance 1.0), and a
-     key directional light with a 1024 shadow map so the box/quad cast
-     visible shadows on the ground. Headless CI check lives in
-     packages/engine/src/smoke-demo.test.ts; this page is the visual
-     proof. Machine-readable result every frame: window.__lumen /
-     __lumenFps / __lumenDrawCalls / __lumenFrame / __lumenTriangles
-     (debug contract, cf. ForwardPlusRenderer: main-pass drawCalls=3,
-     triangles=16 — box 12 + quad 2 + ground 2; the shadow pass draws
-     box+quad again for depth only and is not counted), plus
-     window.__lumenDemo__ + a final DEMO_JSON / PERF_JSON line in #out
-     at frame 30. Counters are counted, not literals (#87): drawMesh()
-     increments per-frame main-pass drawCalls/triangles (index count / 3,
-     asserting count % 3 === 0); the shadow pass (PR #85, drawShadowMesh)
-     is excluded. Count reconciliation: main draws box 12 + quad 2
-     (2 calls / 14 triangles); PR #85 adds the ground (3 calls / 16).
-     Any count change after this is a deliberate, reviewed mesh change.
-     A GL error after the main pass publishes __lumen.ok === false. -->
+     (teal dielectric) + the Blender monkey (Suzanne, CC0 Khronos
+     glTF-Sample-Assets) loaded at runtime by a real glTF 2.0 loader
+     (fetch + accessor decode, POSITION/NORMAL/indices, PBR factors)
+     from packages/engine/fixtures/suzanne.gltf, placed left of the
+     cube at x=-1.6 in a violet metallic PBR material (metalness
+     0.3, roughness 0.5) — on a ground plane, orbit camera,
+     forward+ plan (depth pre-pass on Tier 0), ACES LDR output,
+     8 clustered point lights (#44/#61, ring repositioned within
+     radius 2.5 of the geometry — the engine helper's z=-5..-8 ring
+     never reached the scene from this camera, so only the flat env
+     term showed), a uniform HDR env term (#42 smokeEnvSource,
+     radiance 1.0), and a key directional light with a 1024 shadow
+     map so the box/quad/monkey cast visible shadows on the ground.
+     Headless CI check lives in packages/engine/src/smoke-demo.test.ts;
+     this page is the visual proof. Machine-readable result every
+     frame: window.__lumen / __lumenFps / __lumenDrawCalls /
+     __lumenFrame / __lumenTriangles (debug contract, cf.
+     ForwardPlusRenderer: main-pass drawCalls=4, triangles=3952 —
+     box 12 + quad 2 + ground 2 + monkey 3936; the shadow pass draws
+     box+quad+monkey again for depth only and is not counted), plus
+     window.__lumenMonkey (loader proof: name, vertex/triangle
+     counts, material used) and window.__lumenDemo__ + a final
+     DEMO_JSON / PERF_JSON line in #out at frame 30. Counters are
+     counted, not literals (#87): drawMesh() increments per-frame
+     main-pass drawCalls/triangles (index count / 3, asserting
+     count % 3 === 0); the shadow pass (PR #85, drawShadowMesh) is
+     excluded. Count reconciliation: main draws box 12 + quad 2
+     (2 calls / 14 triangles); PR #85 adds the ground (3 calls / 16);
+     the monkey adds 1 call / 3936 triangles (4 calls / 3952).
+     Any count change after this is a deliberate, reviewed mesh
+     change. A GL error after the main pass publishes __lumen.ok
+     === false. -->
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Lumen M1 — smoke demo (#46)</title>
 <style>body{font:14px/1.5 system-ui;margin:2rem;background:#0d1117;color:#e6edf3}pre{background:#161b22;color:#e6edf3;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:min(960px,100%);height:auto;aspect-ratio:16/9;background:#000;display:block;margin:1rem 0;touch-action:none}.site-header,.site-footer{border:1px solid #30363d;border-radius:8px;padding:.6rem 1rem;margin:1rem 0;background:#161b22}.site-header a,.site-footer a{color:#58a6ff}</style></head>
 <body>
@@ -32,7 +42,12 @@
 <p>The <b>PBR box</b> (per-face colors from PR #120 — +Z red, -Z green,
 +X blue, -X yellow, +Y magenta, -Y cyan; metalness 0.9) sits at the origin; the
 <b>glTF quad</b> (teal dielectric, metalness 0) is the fixture plane at
-x&nbsp;=&nbsp;1.6. Both sit on a ground plane lit by the same 8 clustered
+x&nbsp;=&nbsp;1.6, and the <b>Blender monkey</b> (Suzanne, CC0
+Khronos glTF-Sample-Assets) is loaded by a real glTF 2.0 loader from
+<code>packages/engine/fixtures/suzanne.gltf</code> and placed left of the
+cube at x&nbsp;=&nbsp;-1.6, standing on the ground plane in a violet
+metallic PBR material (baseColor 0.55, 0.10, 0.90; metalness 0.3,
+roughness 0.5). Both sit on a ground plane lit by the same 8 clustered
 point lights (#44/#61) plus a key directional light whose shadow map
 casts their shadows on the ground. Forward+ with depth pre-pass on
 Tier 0 (WebGL2), ACES tonemap baked into the fragment shader, HDR
@@ -105,6 +120,162 @@ const groundPositions = new Float32Array([
   -6,-1.2,-6,  0,1,0,   6,-1.2,-6,  0,1,0,   6,-1.2,6,  0,1,0,   -6,-1.2,6,  0,1,0,
 ]);
 const groundIndices = new Uint16Array([0,2,1, 0,3,2]);
+
+// ---- glTF 2.0 loader (demo lane, mirrors packages/engine/src/gltf.ts) ----
+// Fetches a .gltf + its buffer (external .bin or base64 data URI),
+// decodes POSITION/NORMAL float32 VEC3 accessors and uint16/uint32
+// SCALAR indices, and reads pbrMetallicRoughness factors. TEXCOORD /
+// TANGENT and texture maps are ignored (same scope as the engine
+// loader: factors only, no texture sampling). Returns interleaved
+// position+normal data (stride 24, same layout as drawMesh) plus
+// bounds and the material used by the demo.
+const MONKEY_SCALE = 0.6; // Suzanne spans ±1.34 x / -0.97..0.95 y raw
+const MONKEY_X = -1.6; // left of the cube (default camera looks from +Z, screen-left is -X)
+// Violet metallic PBR — distinct from every box face and the teal quad.
+const MONKEY_MATERIAL = { baseColor: [0.55, 0.10, 0.90], metalness: 0.3, roughness: 0.5 };
+function gltfFail(msg) { throw new Error('gltf: ' + msg); }
+function decodeBase64Uri(uri) {
+  const m = /^data:[^,]*;base64,(.*)$/.exec(uri);
+  if (!m) gltfFail('buffer uri is not a base64 data URI: ' + uri);
+  const bin = atob(m[1]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+async function resolveBuffer(buf, gltfUrl) {
+  if (buf.uri === undefined) gltfFail('buffer has no uri (external buffers not supplied)');
+  if (buf.uri.startsWith('data:')) return decodeBase64Uri(buf.uri);
+  const res = await fetch(new URL(buf.uri, gltfUrl));
+  if (!res.ok) gltfFail(`buffer fetch ${buf.uri}: HTTP ${res.status}`);
+  return res.arrayBuffer();
+}
+function accessorStart(doc, buffers, idx) {
+  const acc = doc.accessors?.[idx];
+  if (!acc) gltfFail('accessor ' + idx + ' not found');
+  if (acc.bufferView === undefined) gltfFail('accessor ' + idx + ' has no bufferView');
+  const bv = doc.bufferViews?.[acc.bufferView];
+  if (!bv) gltfFail('bufferView ' + acc.bufferView + ' not found');
+  const buffer = buffers[bv.buffer];
+  if (!buffer) gltfFail('buffer ' + bv.buffer + ' not resolved');
+  return { view: new DataView(buffer), start: (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0),
+           stride: bv.byteStride ?? 0, acc };
+}
+function readFloatVec3(doc, buffers, idx) {
+  const { view, start, stride, acc } = accessorStart(doc, buffers, idx);
+  if (acc.componentType !== 5126 || acc.type !== 'VEC3')
+    gltfFail(`accessor ${idx}: expected float32 VEC3, got ${acc.componentType}/${acc.type}`);
+  const step = stride > 0 ? stride : 12;
+  const out = new Float32Array(acc.count * 3);
+  for (let i = 0; i < acc.count; i++) {
+    const o = start + i * step;
+    if (o + 12 > view.byteLength) gltfFail(`accessor ${idx}: out of bounds at vertex ${i}`);
+    out[i * 3] = view.getFloat32(o, true);
+    out[i * 3 + 1] = view.getFloat32(o + 4, true);
+    out[i * 3 + 2] = view.getFloat32(o + 8, true);
+  }
+  return out;
+}
+function readIndices(doc, buffers, idx) {
+  const { view, start, acc } = accessorStart(doc, buffers, idx);
+  if (acc.type !== 'SCALAR') gltfFail(`indices accessor ${idx}: expected SCALAR, got ${acc.type}`);
+  const out = new Uint32Array(acc.count);
+  if (acc.componentType === 5123) {
+    for (let i = 0; i < acc.count; i++) {
+      if (start + i * 2 + 2 > view.byteLength) gltfFail(`indices accessor ${idx}: out of bounds at ${i}`);
+      out[i] = view.getUint16(start + i * 2, true);
+    }
+  } else if (acc.componentType === 5125) {
+    for (let i = 0; i < acc.count; i++) {
+      if (start + i * 4 + 4 > view.byteLength) gltfFail(`indices accessor ${idx}: out of bounds at ${i}`);
+      out[i] = view.getUint32(start + i * 4, true);
+    }
+  } else gltfFail(`indices accessor ${idx}: unsupported componentType ${acc.componentType}`);
+  return out;
+}
+function parseGltfMesh(doc, buffers) {
+  if (doc.asset?.version !== '2.0') gltfFail('unsupported glTF version ' + (doc.asset?.version ?? '(missing)'));
+  const scene = doc.scenes?.[doc.scene ?? 0];
+  const roots = scene?.nodes ?? (doc.nodes ? doc.nodes.map((_, i) => i).filter(i => doc.nodes[i].mesh !== undefined) : []);
+  const queue = [...roots], seen = new Set();
+  let node = null, meshIndex = -1;
+  while (queue.length) {
+    const id = queue.shift();
+    if (seen.has(id)) continue; seen.add(id);
+    const n = doc.nodes?.[id]; if (!n) continue;
+    if (n.mesh !== undefined) { node = n; meshIndex = n.mesh; break; }
+    if (n.children) queue.push(...n.children);
+  }
+  if (!node) gltfFail('no node with a mesh found in the scene');
+  const mesh = doc.meshes?.[meshIndex];
+  if (!mesh?.primitives?.length) gltfFail('mesh ' + meshIndex + ' has no primitives');
+  const prim = mesh.primitives[0];
+  if (prim.attributes.POSITION === undefined) gltfFail('primitive has no POSITION attribute');
+  const positions = readFloatVec3(doc, buffers, prim.attributes.POSITION);
+  const vertexCount = positions.length / 3;
+  let normals;
+  if (prim.attributes.NORMAL !== undefined) {
+    normals = readFloatVec3(doc, buffers, prim.attributes.NORMAL);
+    if (normals.length !== positions.length) gltfFail('NORMAL count does not match POSITION count');
+  } else {
+    normals = new Float32Array(positions.length); // flat fallback not needed for Suzanne (has NORMAL); zero normals keep stride valid
+  }
+  let indices;
+  if (prim.indices !== undefined) {
+    indices = readIndices(doc, buffers, prim.indices);
+    if (indices.length % 3 !== 0) gltfFail('indexed primitive has ' + indices.length + ' indices (not a multiple of 3)');
+  } else {
+    indices = new Uint32Array(vertexCount);
+    for (let i = 0; i < vertexCount; i++) indices[i] = i;
+  }
+  const interleaved = new Float32Array(vertexCount * 6);
+  for (let v = 0; v < vertexCount; v++) {
+    interleaved[v * 6] = positions[v * 3];
+    interleaved[v * 6 + 1] = positions[v * 3 + 1];
+    interleaved[v * 6 + 2] = positions[v * 3 + 2];
+    interleaved[v * 6 + 3] = normals[v * 3];
+    interleaved[v * 6 + 4] = normals[v * 3 + 1];
+    interleaved[v * 6 + 5] = normals[v * 3 + 2];
+  }
+  if (Math.max(...indices) > 65535) gltfFail('index > 65535 (UNSIGNED_SHORT)');
+  const mat = prim.material !== undefined ? doc.materials?.[prim.material] : undefined;
+  const pbr = mat?.pbrMetallicRoughness ?? {};
+  const parsedMaterial = {
+    baseColorFactor: (pbr.baseColorFactor?.length >= 4) ? pbr.baseColorFactor.slice(0, 4) : [1, 1, 1, 1],
+    metallicFactor: pbr.metallicFactor ?? 1,
+    roughnessFactor: pbr.roughnessFactor ?? 1,
+  };
+  const bounds = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
+  for (let v = 0; v < vertexCount; v++) for (let c = 0; c < 3; c++) {
+    bounds.min[c] = Math.min(bounds.min[c], positions[v * 3 + c]);
+    bounds.max[c] = Math.max(bounds.max[c], positions[v * 3 + c]);
+  }
+  return { name: mesh.name ?? node.name ?? 'mesh_' + meshIndex, interleaved,
+           indices: new Uint16Array(indices), vertexCount,
+           triangleCount: indices.length / 3, parsedMaterial, bounds };
+}
+async function loadSuzanneGltf() {
+  // Canonical location when served from the repo root; sibling copy
+  // when the docs build themes the page into demos/smoke/ (build-docs
+  // copies the fixture next to it). First fetch that returns wins.
+  const urls = ['../../packages/engine/fixtures/suzanne.gltf', 'suzanne.gltf'];
+  let doc, gltfUrl = null;
+  for (const u of urls) {
+    try {
+      const res = await fetch(u);
+      if (res.ok) { doc = await res.json(); gltfUrl = res.url || new URL(u, location.href).href; break; }
+    } catch (e) { /* try next */ }
+  }
+  if (!doc) gltfFail('Suzanne fetch failed: ' + urls.join(', '));
+  const buffers = [];
+  for (const b of doc.buffers ?? []) buffers.push(await resolveBuffer(b, gltfUrl));
+  const parsed = parseGltfMesh(doc, buffers);
+  // Stand on the ground plane (y=-1.2): lift by scaled min-y, x left of the cube.
+  const offset = [MONKEY_X, -1.2 - MONKEY_SCALE * parsed.bounds.min[1], 0];
+  window.__lumenMonkey = { name: parsed.name, vertexCount: parsed.vertexCount,
+    triangleCount: parsed.triangleCount, scale: MONKEY_SCALE, offset,
+    parsedMaterial: parsed.parsedMaterial, material: MONKEY_MATERIAL };
+  return { ...parsed, offset };
+}
 
 // ---- orbit camera (mirrors OrbitCamera defaults: distance 5, equator) ----
 const cam = { distance: 5, polar: Math.PI/2, azimuth: 0, target: [0,0,0] };
@@ -540,9 +711,13 @@ else {
     ground = makeBuffers(groundPositions, groundIndices);
     shadowBox = makeNonIndexedBuffers(expandIndexed(positionsOnly(boxGeo.positions, 9), boxGeo.indices, 3), boxGeo.indices.length);
     shadowQuad = makeBuffers(positionsOnly(quadPositions), quadIndices);
+    if (monkeyGeo) {
+      monkey = makeBuffers(monkeyGeo.interleaved, monkeyGeo.indices);
+      shadowMonkey = makeBuffers(positionsOnly(monkeyGeo.interleaved, 6), monkeyGeo.indices);
+    }
   }
-  let box, quad, ground, shadowBox, shadowQuad;
-  initMeshes();
+  let box, quad, ground, shadowBox, shadowQuad, monkey, shadowMonkey;
+  let monkeyGeo = null; // set by loadSuzanneGltf() before the first frame
   const attrLoc = n => gl.getAttribLocation(prog, n);
   const aPos = attrLoc('position'), aNor = attrLoc('normal'), aFaceCol = attrLoc('faceColor');
 
@@ -550,7 +725,7 @@ else {
   // only by drawMesh(). Shadow/depth passes (drawShadowMesh on PR #85)
   // never touch these — the exclusion is here, not at publish time.
   let frameDrawCalls = 0, frameTriangles = 0;
-  function drawMesh(mesh, offset, material) {
+  function drawMesh(mesh, offset, material, scale = 1) {
     if (mesh.count % 3 !== 0)
       throw new Error('drawMesh: index count ' + mesh.count + ' is not a multiple of 3');
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
@@ -564,7 +739,7 @@ else {
     } else if (aFaceCol !== -1) gl.disableVertexAttribArray(aFaceCol);
     if (mesh.indexed) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     const model = new Float32Array(16); model[15] = 1;
-    model[0]=model[5]=model[10]=1; model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
+    model[0]=model[5]=model[10]=scale; model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2]; // scale then translate (offset is in world units)
     gl.uniformMatrix4fv(uModel, false, model);
     gl.uniform3f(uBase, ...material.baseColor);
     gl.uniform1i(uUseFace, mesh.perFace ? 1 : 0); // #129: per-vertex faceColor for the box
@@ -574,13 +749,13 @@ else {
     frameDrawCalls += 1; frameTriangles += mesh.count / 3;
   }
 
-  function translation(offset) {
+  function translation(offset, scale = 1) {
     const model = new Float32Array(16); model[15] = 1;
-    model[0]=model[5]=model[10]=1;
+    model[0]=model[5]=model[10]=scale;
     model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
     return model;
   }
-  function drawShadowMesh(mesh, offset, phasePrefix = 'shadow') {
+  function drawShadowMesh(mesh, offset, phasePrefix = 'shadow', scale = 1) {
     // Dedicated shadow VAO + position-only stride-12 buffers: attrib
     // state is isolated from the main pass, and no interleaved stride-24
     // pointer is involved (a5ba210's disable-all loop on the shared
@@ -603,7 +778,7 @@ else {
     gl.enableVertexAttribArray(dPos);
     subDrain('enableVertexAttribArray');
     if (mesh.indexed) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo); subDrain('bindIndexBuffer'); }
-    gl.uniformMatrix4fv(dModel, false, translation(offset));
+    gl.uniformMatrix4fv(dModel, false, translation(offset, scale));
     subDrain('uniform');
     if (mesh.indexed) { gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0); subDrain('drawElements'); }
     else { gl.drawArrays(gl.TRIANGLES, 0, mesh.count); subDrain('drawArrays'); } // non-indexed box: count = vertices
@@ -670,6 +845,11 @@ else {
     const quadErr = drawShadowMesh(shadowQuad, [1.6,0,0], 'shadow-quad');
     if (quadErr && !frameErrors.some(x => x.code === quadErr.code && x.phase === quadErr.phase)) frameErrors.push(quadErr);
     drain('shadow-quad');
+    if (shadowMonkey) {
+      const monkeyErr = drawShadowMesh(shadowMonkey, monkeyGeo.offset, 'shadow-monkey', MONKEY_SCALE);
+      if (monkeyErr && !frameErrors.some(x => x.code === monkeyErr.code && x.phase === monkeyErr.phase)) frameErrors.push(monkeyErr);
+      drain('shadow-monkey');
+    }
     // Blit the depth renderbuffer into the samplable shadow texture.
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, shadowFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, shadowTexFbo);
@@ -687,6 +867,10 @@ else {
     drain('box');
     drawMesh(quad, [1.6,0,0], { baseColor: [0.1,0.55,0.5], metalness: 0.0, roughness: 0.5 });
     drain('quad');
+    if (monkey) { // Suzanne, left of the cube, violet metallic PBR
+      drawMesh(monkey, monkeyGeo.offset, MONKEY_MATERIAL, MONKEY_SCALE);
+      drain('monkey');
+    }
     // Negative-control hook for scripts/integration-check.mjs: ?drop=ground
     // skips the ground draw only; default path (no query) is unchanged.
     if (new URLSearchParams(location.search).get('drop') !== 'ground') {
@@ -709,7 +893,8 @@ else {
     // publish counted main-pass values every frame; shadow pass excluded.
     window.__lumen = { fps: Math.round(fps), drawCalls: frameDrawCalls,
       frame: frames, triangles: frameTriangles, ok, shadow: true,
-      error: ok ? null : errStr(firstErr), errors: result.errors };
+      error: ok ? null : errStr(firstErr), errors: result.errors,
+      monkey: window.__lumenMonkey ?? null };
     window.__lumenFps = Math.round(fps);
     window.__lumenDrawCalls = frameDrawCalls;
     window.__lumenFrame = frames;
@@ -724,14 +909,26 @@ else {
     }
     requestAnimationFrame(frame);
   }
-  if (setupError) {
-    window.__lumen = { fps: 0, drawCalls: 0, frame: 0, triangles: 0, ok: false, error: setupError };
-    window.__lumenFps = 0; window.__lumenDrawCalls = 0;
-    window.__lumenFrame = 0; window.__lumenTriangles = 0;
-    log('SETUP_ERROR ' + setupError);
-  } else {
-    requestAnimationFrame(frame);
-  }
+  // Load Suzanne through the glTF loader, then init meshes and start.
+  // A loader failure publishes ok:false instead of starting without
+  // the monkey — the headless gate must see the loader, not a fallback.
+  (async () => {
+    try {
+      monkeyGeo = await loadSuzanneGltf();
+      initMeshes();
+    } catch (e) {
+      setupError = setupError || ('GLTF: ' + (e.message ?? String(e)));
+      log('GLTF_ERROR ' + setupError);
+    }
+    if (setupError) {
+      window.__lumen = { fps: 0, drawCalls: 0, frame: 0, triangles: 0, ok: false, error: setupError };
+      window.__lumenFps = 0; window.__lumenDrawCalls = 0;
+      window.__lumenFrame = 0; window.__lumenTriangles = 0;
+      log('SETUP_ERROR ' + setupError);
+    } else {
+      requestAnimationFrame(frame);
+    }
+  })();
 
   // Context loss (#93): preventDefault so the context can be restored,
   // stop the loop, publish ok:false; restored re-inits meshes (buffers

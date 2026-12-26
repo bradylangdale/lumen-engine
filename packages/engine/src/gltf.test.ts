@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/pbr-quad.gltf?raw";
+import suzanneFixture from "../fixtures/suzanne.gltf?raw";
 import {
   decodeBaseColor,
   importGltf,
@@ -44,6 +46,26 @@ describe("importGltf fixture (packages/engine/fixtures/pbr-quad.gltf)", () => {
     expect(imported.transform.position).toEqual([0, 0, 0]);
     expect(imported.transform.rotation).toEqual([0, 0, 0, 1]);
     expect(imported.transform.scale).toEqual([1, 1, 1]);
+  });
+});
+
+describe("importGltf Suzanne fixture (#46 demo monkey)", () => {
+  const bin = readFileSync(new URL("../fixtures/Suzanne.bin", import.meta.url));
+  const imported = importGltf(suzanneFixture as string, { 0: bin.buffer });
+
+  it("loads the Blender monkey from an external .bin buffer", () => {
+    expect(imported.name).toBe("Suzanne");
+    expect(imported.geometry.vertexCount).toBe(11808);
+    expect(imported.geometry.triangleCount).toBe(3936);
+    expect(imported.geometry.indices.length).toBe(11808);
+    expect(imported.geometry.positions.length).toBe(11808 * 3);
+    expect(imported.geometry.normals.length).toBe(11808 * 3);
+  });
+
+  it("falls back to spec-default factors (texture-only material)", () => {
+    expect(imported.material.baseColorFactor).toEqual([1, 1, 1, 1]);
+    expect(imported.material.metallicFactor).toBe(1);
+    expect(imported.material.roughnessFactor).toBe(1);
   });
 });
 
