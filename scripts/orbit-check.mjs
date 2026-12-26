@@ -14,7 +14,7 @@
 // Needs: npm install --no-save --no-package-lock puppeteer-core
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { launchOptions } from './harness.mjs';
 
@@ -28,8 +28,8 @@ mkdirSync(outDir, { recursive: true });
 const root = join(import.meta.dirname, '..');
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
 const server = createServer((req, res) => {
-  const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '').replace(/\//g, '\\');
-  const path = join(root, rel);
+  const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+  const path = normalize(join(root, rel));
   if (!existsSync(path)) { res.writeHead(404); res.end('not found'); return; }
   res.writeHead(200, { 'Content-Type': MIME[path.split('.').pop() ? '.' + path.split('.').pop() : ''] || 'application/octet-stream' });
   res.end(readFileSync(path));
