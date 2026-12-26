@@ -1,5 +1,7 @@
 <!doctype html>
-<!-- M1-8 smoke demo (#46): one PBR box (orange metal) + one glTF quad
+<!-- M1-8 smoke demo (#46): one PBR box with per-face colors (#129,
+     from PR #120: +Z red, -Z green, +X blue, -X yellow, +Y magenta,
+     -Y cyan) + one glTF quad
      (teal dielectric) on a ground plane, orbit camera, forward+ plan
      (depth pre-pass on Tier 0), ACES LDR output, 8 clustered point
      lights (#44/#61, ring repositioned within radius 2.5 of the
@@ -26,7 +28,8 @@
 <style>body{font:14px/1.5 system-ui;margin:1rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:min(960px,100%);height:auto;aspect-ratio:16/9;background:#000;display:block;margin:1rem 0;touch-action:none}button{margin-right:.5rem}</style></head>
 <body>
 <h1>Lumen M1 — smoke demo (#46)</h1>
-<p>The <b>PBR box</b> (orange, metalness 0.9) sits at the origin; the
+<p>The <b>PBR box</b> (per-face colors from PR #120 — +Z red, -Z green,
++X blue, -X yellow, +Y magenta, -Y cyan; metalness 0.9) sits at the origin; the
 <b>glTF quad</b> (teal dielectric, metalness 0) is the fixture plane at
 x&nbsp;=&nbsp;1.6. Both sit on a ground plane lit by the same 8 clustered
 point lights (#44/#61) plus a key directional light whose shadow map
@@ -54,23 +57,27 @@ const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
   webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null, errors: [] };
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
+// #129: per-face colors from PR #120 (spikes/m0/cube-faces.html):
+//   +Z red, -Z green, +X blue, -X yellow, +Y magenta, -Y cyan.
+// Interleaved position+normal+faceColor: 9 floats per box vertex
+// (stride 36); quad/ground stay position+normal only (stride 24).
 function boxGeometry(hx, hy, hz) {
-  const pos = [], nor = [], idx = [];
+  const pos = [], idx = [];
   const faces = [
-    // normal, 4 corners CCW from outside
-    [[0,0,1],  [[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]]],
-    [[0,0,-1], [[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]],
-    [[1,0,0],  [[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]],
-    [[-1,0,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]],
-    [[0,1,0],  [[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]]],
-    [[0,-1,0], [[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[-hx,-hy,-hz]]],
+    // normal, faceColor, 4 corners CCW from outside
+    [[0,0,1],  [1,0,0], [[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]]],
+    [[0,0,-1], [0,1,0], [[hx,-hy,-hz],[-hx,-hy,-hz],[-hx,hy,-hz],[hx,hy,-hz]]],
+    [[1,0,0],  [0,0,1], [[hx,-hy,hz],[hx,-hy,-hz],[hx,hy,-hz],[hx,hy,hz]]],
+    [[-1,0,0], [1,1,0], [[-hx,-hy,-hz],[-hx,-hy,hz],[-hx,hy,hz],[-hx,hy,-hz]]],
+    [[0,1,0],  [1,0,1], [[-hx,hy,hz],[hx,hy,hz],[hx,hy,-hz],[-hx,hy,-hz]]],
+    [[0,-1,0], [0,1,1], [[hx,-hy,-hz],[hx,-hy,hz],[-hx,-hy,hz],[-hx,-hy,-hz]]],
   ];
-  for (const [n, corners] of faces) {
-    // Interleaved position+normal: 6 floats per vertex, so the vertex
-    // base is pos.length / 6, not / 3 (Brady 8084517186: /3 indexed
-    // faces past the 24-vertex array — only +Z/+X/+Y ever drew).
-    const base = pos.length / 6;
-    for (const c of corners) { pos.push(...c, ...n); }
+  for (const [n, fc, corners] of faces) {
+    // Interleaved position+normal+faceColor: 9 floats per vertex, so the
+    // vertex base is pos.length / 9, not / 3 or / 6 (Brady 8084517186:
+    // /3 indexed faces past the 24-vertex array — only +Z/+X/+Y drew).
+    const base = pos.length / 9;
+    for (const c of corners) { pos.push(...c, ...n, ...fc); }
     idx.push(base, base+1, base+2, base, base+2, base+3);
   }
   // Uint16 indices: every geometry here maxes at index 23, and UNSIGNED_SHORT
@@ -200,15 +207,16 @@ else {
     result.webgl2Vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
     result.webgl2Renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
   }
-   const vs = `attribute vec3 position; attribute vec3 normal;
+   const vs = `attribute vec3 position; attribute vec3 normal; attribute vec3 faceColor;
     uniform mat4 viewProj; uniform mat4 model;
-    varying vec3 vNormal; varying vec3 vWorld;
+    varying vec3 vNormal; varying vec3 vWorld; varying vec3 vFaceColor;
     void main(){ vec4 w = model * vec4(position,1.0);
-      vNormal = normalize(mat3(model) * normal); vWorld = w.xyz;
+      vNormal = normalize(mat3(model) * normal); vWorld = w.xyz; vFaceColor = faceColor;
       gl_Position = viewProj * w; }`;
   const fs = `precision highp float;
-    varying vec3 vNormal; varying vec3 vWorld;
+    varying vec3 vNormal; varying vec3 vWorld; varying vec3 vFaceColor;
     uniform vec3 baseColor; uniform float metalness; uniform float roughness;
+    uniform bool useFaceColor; // #129: box only — per-vertex faceColor beats baseColor
     // #44/#61 clusterDemoLights(): 8 point lights, radius 2.5.
     const int NUM_LIGHTS = 8;
     uniform vec3 lightPos[NUM_LIGHTS]; uniform vec3 lightColor[NUM_LIGHTS];
@@ -228,6 +236,7 @@ else {
       step(vec3(0.0031308), c)); }
     void main(){
       vec3 n = normalize(vNormal);
+      vec3 albedo = useFaceColor ? vFaceColor : baseColor; // #129 per-face box
       vec3 radiance = vec3(0.0);
       for (int i = 0; i < NUM_LIGHTS; i++) {
         vec3 toLight = lightPos[i] - vWorld;
@@ -236,7 +245,7 @@ else {
           vec3 l = toLight / dist;
           float atten = pow(1.0 - dist / lightRadius, 2.0);
           float ndl = max(dot(n, l), 0.0);
-          vec3 diffuse = baseColor * lightColor[i] * ndl * atten;
+          vec3 diffuse = albedo * lightColor[i] * ndl * atten;
           vec3 h = normalize(l + vec3(0.0, 0.0, -1.0));
           float spec = pow(max(dot(n, h), 0.0), mix(32.0, 4.0, roughness)) * metalness;
           radiance += diffuse + lightColor[i] * spec * atten;
@@ -263,20 +272,20 @@ else {
       }
       vec3 keyDir = normalize(keyLightPos - vWorld);
       float keyNdl = max(dot(n, keyDir), 0.0);
-      vec3 keyDiffuse = baseColor * keyLightColor * keyNdl * shadow;
+      vec3 keyDiffuse = albedo * keyLightColor * keyNdl * shadow;
       vec3 kh = normalize(keyDir + vec3(0.0, 0.0, -1.0));
       float keySpec = pow(max(dot(n, kh), 0.0), mix(32.0, 4.0, roughness)) * metalness;
       radiance += keyDiffuse + keyLightColor * keySpec * shadow;
       vec3 fillDir = normalize(fillLightPos - vWorld);
       float fillNdl = max(dot(n, fillDir), 0.0);
-      vec3 fillDiffuse = baseColor * fillLightColor * fillNdl;
+      vec3 fillDiffuse = albedo * fillLightColor * fillNdl;
       vec3 fh = normalize(fillDir + vec3(0.0, 0.0, -1.0));
       float fillSpec = pow(max(dot(n, fh), 0.0), mix(32.0, 4.0, roughness)) * metalness;
       radiance += fillDiffuse + fillLightColor * fillSpec;
       // Env term (metal vs dielectric, cf. environmentRadiance): F0 mixes
       // dielectric 0.04 -> albedo for metal; diffuse scaled by (1-metalness).
-      vec3 f0 = mix(vec3(0.04), baseColor, metalness);
-      vec3 envDiffuse = baseColor * envRadiance * (1.0 - metalness);
+      vec3 f0 = mix(vec3(0.04), albedo, metalness);
+      vec3 envDiffuse = albedo * envRadiance * (1.0 - metalness);
       // Env light comes from above (sky): modulate envSpec by the
       // normal's up component so up-facing surfaces catch more env
       // reflection than down-facing ones. Without this the flat,
@@ -308,7 +317,7 @@ else {
   const loc = n => gl.getUniformLocation(prog, n);
   const uViewProj = loc('viewProj'), uModel = loc('model'),
         uBase = loc('baseColor'), uMetal = loc('metalness'),
-        uRough = loc('roughness'), uLightRadius = loc('lightRadius'),
+        uRough = loc('roughness'), uUseFace = loc('useFaceColor'), uLightRadius = loc('lightRadius'),
         uEnv = loc('envRadiance'),
         uKeyPos = loc('keyLightPos'), uKeyColor = loc('keyLightColor'),
         uFillPos = loc('fillLightPos'), uFillColor = loc('fillLightColor'),
@@ -477,12 +486,13 @@ else {
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
     const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-    return { vbo, ibo, count: indices.length, indexed: true };
+    return { vbo, ibo, count: indices.length, indexed: true, perFace: false, strideFloats: 6 };
   }
-  function makeNonIndexedBuffers(positions, vertexCount) {
+  function makeNonIndexedBuffers(positions, vertexCount, opts = {}) {
     const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.STATIC_DRAW);
-    return { vbo, ibo: null, count: vertexCount, indexed: false };
+    return { vbo, ibo: null, count: vertexCount, indexed: false,
+             perFace: !!opts.perFace, strideFloats: opts.strideFloats ?? 6 };
   }
   // Expand an indexed vertex array into draw order: one copy of
   // strideFloats floats per index (6 for interleaved pos+normal,
@@ -493,14 +503,14 @@ else {
       out.set(positions.subarray(indices[i] * strideFloats, (indices[i] + 1) * strideFloats), i * strideFloats);
     return out;
   }
-  // Position-only copy of an interleaved pos+normal array (6 floats per
-  // vertex: 3 position + 3 normal). The shadow pass draws positions
-  // only, so it uses stride 12 instead of the main pass's interleaved
-  // stride 24 — removing the normal-column offset from the shadow draw
-  // entirely (a5ba210's stride-24 shadow draw still 0x502'd).
-  function positionsOnly(interleaved) {
-    const out = new Float32Array(interleaved.length / 2); // 6 floats/vertex -> 3
-    for (let v = 0, src = 0; src < interleaved.length; v++, src += 6)
+  // Position-only copy of an interleaved array (first 3 floats per
+  // vertex). The shadow pass draws positions only, so it uses stride 12
+  // instead of the main pass's interleaved stride 24/36 — removing the
+  // normal/color-column offsets from the shadow draw entirely
+  // (a5ba210's stride-24 shadow draw still 0x502'd).
+  function positionsOnly(interleaved, strideFloats = 6) {
+    const out = new Float32Array(interleaved.length / strideFloats * 3);
+    for (let v = 0, src = 0; src < interleaved.length; v++, src += strideFloats)
       out.set(interleaved.subarray(src, src + 3), v * 3);
     return out;
   }
@@ -509,10 +519,13 @@ else {
     // Regression guard for Brady 8084517186 (base = pos.length/3 vs /6):
     // publish index/normal sanity of the indexed box so orbit-check can
     // assert all 6 faces are actually in the expanded draw buffer.
-    const drawnNormals = new Set();
-    for (const idx of boxGeo.indices)
-      drawnNormals.add([boxGeo.positions[idx * 6 + 3], boxGeo.positions[idx * 6 + 4], boxGeo.positions[idx * 6 + 5]].join(','));
-    window.__lumenBox = { maxIndex: Math.max(...boxGeo.indices), distinctNormals: drawnNormals.size };
+    const drawnNormals = new Set(), drawnFaceColors = new Set();
+    for (const idx of boxGeo.indices) {
+      drawnNormals.add([boxGeo.positions[idx * 9 + 3], boxGeo.positions[idx * 9 + 4], boxGeo.positions[idx * 9 + 5]].join(','));
+      drawnFaceColors.add([boxGeo.positions[idx * 9 + 6], boxGeo.positions[idx * 9 + 7], boxGeo.positions[idx * 9 + 8]].join(','));
+    }
+    window.__lumenBox = { maxIndex: Math.max(...boxGeo.indices), distinctNormals: drawnNormals.size,
+                          distinctFaceColors: drawnFaceColors.size };
     // Box only, non-indexed: Brady's iPhone run 8077319456 on 8fc2ff8
     // named shadow-box:drawElements (all setup drains clean) plus a
     // second 0x502 (box) in the main pass, while shadow-quad, quad and
@@ -521,16 +534,16 @@ else {
     // for quad/ground). Draw the box expanded in draw order via
     // drawArrays instead — no index buffer, no UNSIGNED_SHORT fetch —
     // in both passes; quad/ground keep drawElements as controls.
-    box = makeNonIndexedBuffers(expandIndexed(boxGeo.positions, boxGeo.indices, 6), boxGeo.indices.length);
+    box = makeNonIndexedBuffers(expandIndexed(boxGeo.positions, boxGeo.indices, 9), boxGeo.indices.length, { perFace: true, strideFloats: 9 });
     quad = makeBuffers(quadPositions, quadIndices);
     ground = makeBuffers(groundPositions, groundIndices);
-    shadowBox = makeNonIndexedBuffers(expandIndexed(positionsOnly(boxGeo.positions), boxGeo.indices, 3), boxGeo.indices.length);
+    shadowBox = makeNonIndexedBuffers(expandIndexed(positionsOnly(boxGeo.positions, 9), boxGeo.indices, 3), boxGeo.indices.length);
     shadowQuad = makeBuffers(positionsOnly(quadPositions), quadIndices);
   }
   let box, quad, ground, shadowBox, shadowQuad;
   initMeshes();
   const attrLoc = n => gl.getAttribLocation(prog, n);
-  const aPos = attrLoc('position'), aNor = attrLoc('normal');
+  const aPos = attrLoc('position'), aNor = attrLoc('normal'), aFaceCol = attrLoc('faceColor');
 
   // Per-frame main-pass counters (#87): reset in frame(), incremented
   // only by drawMesh(). Shadow/depth passes (drawShadowMesh on PR #85)
@@ -540,14 +553,20 @@ else {
     if (mesh.count % 3 !== 0)
       throw new Error('drawMesh: index count ' + mesh.count + ' is not a multiple of 3');
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
-    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 24, 0);
-    gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, 24, 12);
+    const strideBytes = (mesh.strideFloats ?? 6) * 4;
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, strideBytes, 0);
+    gl.vertexAttribPointer(aNor, 3, gl.FLOAT, false, strideBytes, 12);
     gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aNor);
+    if (mesh.perFace && aFaceCol !== -1) { // #129: box stride 36, faceColor at offset 24
+      gl.vertexAttribPointer(aFaceCol, 3, gl.FLOAT, false, strideBytes, 24);
+      gl.enableVertexAttribArray(aFaceCol);
+    } else if (aFaceCol !== -1) gl.disableVertexAttribArray(aFaceCol);
     if (mesh.indexed) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     const model = new Float32Array(16); model[15] = 1;
     model[0]=model[5]=model[10]=1; model[12]=offset[0]; model[13]=offset[1]; model[14]=offset[2];
     gl.uniformMatrix4fv(uModel, false, model);
     gl.uniform3f(uBase, ...material.baseColor);
+    gl.uniform1i(uUseFace, mesh.perFace ? 1 : 0); // #129: per-vertex faceColor for the box
     gl.uniform1f(uMetal, material.metalness); gl.uniform1f(uRough, material.roughness);
     if (mesh.indexed) gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
     else gl.drawArrays(gl.TRIANGLES, 0, mesh.count); // non-indexed box: count = vertices
@@ -663,7 +682,7 @@ else {
     gl.uniformMatrix4fv(uShadowVP, false, shadowVP);
     frameDrawCalls = 0; frameTriangles = 0; // per-frame main-pass count; shadow pass excluded
     gl.clearColor(0.02, 0.04, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    drawMesh(box, [0,0,0], { baseColor: [0.9,0.45,0.1], metalness: 0.9, roughness: 0.4 });
+    drawMesh(box, [0,0,0], { baseColor: [1,1,1], metalness: 0.9, roughness: 0.4 }); // #129: baseColor unused — per-face colors via faceColor
     drain('box');
     drawMesh(quad, [1.6,0,0], { baseColor: [0.1,0.55,0.5], metalness: 0.0, roughness: 0.5 });
     drain('quad');
