@@ -15,7 +15,8 @@
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import puppeteer from 'puppeteer-core';
+import { launchOptions } from './harness.mjs';
 
 const opt = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -35,12 +36,11 @@ const server = createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const url = `http://127.0.0.1:${server.address().port}/apps/web/demo.html`;
-let puppeteer;
-try { puppeteer = (await import('puppeteer-core')).default; }
-catch { puppeteer = (await import(pathToFileURL(join(root, 'node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js')).href)).default; }
-const chromeCandidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium-browser', '/usr/bin/chromium'].filter(Boolean);
-const executablePath = chromeCandidates.find((p) => existsSync(p)) || chromeCandidates[0];
-const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const launchOpts = launchOptions('webgl2');
+// Terminal CHROME_PATH is MSYS-style (/c/...); Windows Node needs C:/...
+if (/^\/([A-Za-z])\//.test(launchOpts.executablePath))
+  launchOpts.executablePath = launchOpts.executablePath.replace(/^\/([A-Za-z])\//, '$1:/');
+const browser = await puppeteer.launch(launchOpts);
 const page = await browser.newPage();
 await page.setViewport({ width: 960, height: 540 });
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
