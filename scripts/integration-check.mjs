@@ -65,7 +65,9 @@ const PIXEL_SCAN = () => {
   const buf = new Uint8Array(W * H * 4);
   gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
   const isBg = (r, g, b) => r < 40 && g < 50 && b < 80; // clear (0.02,0.04,0.12)
-  const isWarm = (r, g, b) => r > 200 && g > 170 && g < 240 && b < 160;
+  // #129: box is per-face colored now, not orange — count any saturated
+  // face pixel (min <= 90, max >= 170), same test as orbit/visual faceTones.
+  const isWarm = (r, g, b) => Math.min(r, g, b) <= 90 && Math.max(r, g, b) >= 170;
   const isTeal = (r, g, b) => r < 180 && g > 210 && b > 200;
   const isGround = (r, g, b) => r > 150 && r < 230 && g > 150 && g < 230 && b > 150 && b < 230;
   let warm = 0, teal = 0, ground = 0, nonBg = 0;
