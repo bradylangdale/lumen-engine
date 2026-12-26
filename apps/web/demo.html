@@ -47,6 +47,8 @@ const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
   // CriOS = Chrome on iOS (WebKit under the hood, same as Safari).
   browser: /CriOS/.test(navigator.userAgent) ? 'Chrome (iOS)'
     : /EdgiOS/.test(navigator.userAgent) ? 'Edge (iOS)'
+    : /FxiOS/.test(navigator.userAgent) ? 'Firefox (iOS)'
+    : /OPiOS/.test(navigator.userAgent) ? 'Opera (iOS)'
     : /Chrome/.test(navigator.userAgent) ? 'Chrome'
     : /Safari/.test(navigator.userAgent) ? 'Safari' : 'other',
   webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null, errors: [] };
