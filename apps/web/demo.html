@@ -487,17 +487,6 @@ else {
       out.set(interleaved.subarray(src, src + 3), v * 3);
     return out;
   }
-  // Position-only copy of an interleaved pos+normal array (6 floats per
-  // vertex: 3 position + 3 normal). The shadow pass draws positions
-  // only, so it uses stride 12 instead of the main pass's interleaved
-  // stride 24 — removing the normal-column offset from the shadow draw
-  // entirely (a5ba210's stride-24 shadow draw still 0x502'd).
-  function positionsOnly(interleaved) {
-    const out = new Float32Array(interleaved.length / 2); // 6 floats/vertex -> 3
-    for (let v = 0, src = 0; src < interleaved.length; v++, src += 6)
-      out.set(interleaved.subarray(src, src + 3), v * 3);
-    return out;
-  }
   function initMeshes() {
     const boxGeo = boxGeometry(0.5, 0.5, 0.5);
     // Regression guard for Brady 8084517186 (base = pos.length/3 vs /6):
