@@ -5,19 +5,32 @@ rendering with tiered global illumination, rigid-body physics, and a real
 **Python interpreter for runtime scripting** — one codebase for
 **web, desktop, and mobile**.
 
-Status: **scoping (M0 spike next)** — no engine code yet. Docs site live at
-<https://bradylangdale.github.io/lumen-engine/>. Decisions in
+Status: **M1 Core in progress** — M0 spikes (#2–#5) and the M1 build
+issues (#39–#45) are closed; the engine packages (`packages/engine`,
+`packages/physics`, `packages/python-bridge`) and the M1 smoke demo
+(`apps/web/demo.html`, issue #46) exist, with CI, visual gate, and docs
+site all green on `main`. The milestone gate is #46 (PBR box scene,
+orbit camera, forward+, HDR/tonemap on desktop and mobile). Docs site
+live at <https://bradylangdale.github.io/lumen-engine/>; demo pages are
+embedded there under `demos/` (e.g. the smoke demo at
+`demos/smoke/`). Decisions in
 [`docs/DECISIONS.md`](docs/DECISIONS.md), plan in
 [`docs/ROADMAP.md`](docs/ROADMAP.md), full scope in
 [`docs/SCOPE.md`](docs/SCOPE.md), coding standards in
 [`docs/CODING-STANDARDS.md`](docs/CODING-STANDARDS.md).
 
-## Quick start (target, once M0 lands)
+## Quick start
 
 ```sh
-# Web (also desktop/mobile shells wrap this same build)
+# Install workspace dependencies
 pnpm install
-pnpm --filter @lumen/web dev
+
+# Docs site (Astro Starlight) — includes the demo/spike pages under demos/
+pnpm docs:dev          # local dev server
+pnpm docs              # production build
+
+# Validate the docs build + demo/spike embedding without a server
+python3 scripts/build-docs.py --check
 ```
 
 ## Layout

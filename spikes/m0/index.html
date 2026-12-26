@@ -6,8 +6,9 @@
      Machine-readable result: window.__lumenCapabilities__ + a final
      CAPABILITIES_JSON line in #out. -->
 <html lang="en"><head><meta charset="utf-8"><title>Lumen M0 — Capabilities</title>
-<style>body{font:14px/1.5 system-ui;margin:2rem}pre{background:#111;color:#eee;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:640px;height:360px;background:#000}</style></head>
+<style>body{font:14px/1.5 system-ui;margin:2rem;background:#0d1117;color:#e6edf3}pre{background:#161b22;color:#e6edf3;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}canvas{width:640px;height:360px;background:#000}.site-header,.site-footer{border:1px solid #30363d;border-radius:8px;padding:.6rem 1rem;margin:1rem 0;background:#161b22}.site-header a,.site-footer a{color:#58a6ff}</style></head>
 <body>
+<header class="site-header"><a href="https://bradylangdale.github.io/lumen-engine/">Lumen Engine</a> &middot; <a href="https://bradylangdale.github.io/lumen-engine/demos/">Demos</a> &middot; <a href="https://bradylangdale.github.io/lumen-engine/">Docs</a></header>
 <h1>Lumen M0 — capability spike (#2)</h1>
 <p>Detects WebGPU / WebGL2, compute, HDR and MSAA support, and picks a
 backend. If this page is blank, nothing else matters.</p>
@@ -215,4 +216,5 @@ window.__lumenCapabilities__ = result;
 log('CAPABILITIES_JSON: ' + JSON.stringify(result));
 log('done');
 </script>
+<footer class="site-footer">Lumen Engine &mdash; <a href="https://bradylangdale.github.io/lumen-engine/">docs site</a> &middot; <a href="https://github.com/bradylangdale/lumen-engine">GitHub</a></footer>
 </body></html>
