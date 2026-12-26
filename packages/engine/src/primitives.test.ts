@@ -91,7 +91,9 @@ describe("createBoxGeometry", () => {
       ] as [number, number, number];
       const cr = cross(sub(pos(i1), pos(i0)), sub(pos(i2), pos(i0)));
       const n = nor(i0);
-      expect(cr[0]! * n[0]! + cr[1]! * n[1]! + cr[2]! * n[2]!).toBeGreaterThan(0);
+      expect(cr[0]! * n[0]! + cr[1]! * n[1]! + cr[2]! * n[2]!).toBeGreaterThan(
+        0,
+      );
       facesSeen.add(n.join(","));
     }
     expect(facesSeen.size).toBe(6);
