@@ -75,8 +75,8 @@ try {
       const L = data.lumen || {};
       if (!(L.frame >= minFrames)) entry.failures.push(`frame=${L.frame} < ${minFrames}`);
       if (!(L.fps > 0)) entry.failures.push(`fps=${L.fps} not >0`);
-      if (L.drawCalls !== 3) entry.failures.push(`drawCalls=${L.drawCalls} != 3`);
-      if (L.triangles !== 16) entry.failures.push(`triangles=${L.triangles} != 16`);
+      if (L.drawCalls !== 4) entry.failures.push(`drawCalls=${L.drawCalls} != 4`);
+      if (L.triangles !== 3952) entry.failures.push(`triangles=${L.triangles} != 3952`);
       if (run.name === 'phone' && data.canvas) {
         // DPR-aware: buffer must be CSS size x DPR (cap 2), not 960x540.
         const [bw, bh] = data.canvas.buffer, [cw, ch] = data.canvas.css;

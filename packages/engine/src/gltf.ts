@@ -204,10 +204,12 @@ function resolveBuffers(
   const out: ArrayBuffer[] = [];
   for (let i = 0; i < (doc.buffers?.length ?? 0); i++) {
     const buf = doc.buffers![i]!;
-    if (buf.uri !== undefined) {
+    if (buf.uri !== undefined && buf.uri.startsWith("data:")) {
       out.push(decodeBase64Uri(buf.uri));
     } else if (externalBuffers[i] !== undefined) {
       out.push(externalBuffers[i]!);
+    } else if (buf.uri !== undefined) {
+      fail(`buffer ${i} uri ${buf.uri} is not a data URI and no ArrayBuffer was supplied`);
     } else {
       fail(`buffer ${i} has no uri and no supplied ArrayBuffer`);
     }
