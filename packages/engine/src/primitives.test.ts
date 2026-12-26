@@ -56,6 +56,46 @@ describe("createBoxGeometry", () => {
     expect(() => createBoxGeometry(0, 1, 1)).toThrow(RangeError);
     expect(() => createBoxGeometry(1, -1, 1)).toThrow(RangeError);
   });
+
+  it("winds every triangle CCW from outside: cross product aligns with stored normal (#116)", () => {
+    // Per-face check: for each of the 12 triangles, the geometric
+    // normal (v1-v0) x (v2-v0) must point along the face's stored
+    // normal (dot > 0). Catches the +Y/-Y faces that were wound
+    // opposite their normals (dot -4 at unit extents).
+    const pos = (i: number) => [
+      box.positions[i * 3]!,
+      box.positions[i * 3 + 1]!,
+      box.positions[i * 3 + 2]!,
+    ];
+    const nor = (i: number) => [
+      box.normals[i * 3]!,
+      box.normals[i * 3 + 1]!,
+      box.normals[i * 3 + 2]!,
+    ];
+    const cross = (a: number[], b: number[]) => [
+      a[1]! * b[2]! - a[2]! * b[1]!,
+      a[2]! * b[0]! - a[0]! * b[2]!,
+      a[0]! * b[1]! - a[1]! * b[0]!,
+    ];
+    const sub = (a: number[], b: number[]) => [
+      a[0]! - b[0]!,
+      a[1]! - b[1]!,
+      a[2]! - b[2]!,
+    ];
+    const facesSeen = new Set<string>();
+    for (let t = 0; t < box.triangleCount; t++) {
+      const [i0, i1, i2] = [
+        box.indices[t * 3]!,
+        box.indices[t * 3 + 1]!,
+        box.indices[t * 3 + 2]!,
+      ] as [number, number, number];
+      const cr = cross(sub(pos(i1), pos(i0)), sub(pos(i2), pos(i0)));
+      const n = nor(i0);
+      expect(cr[0]! * n[0]! + cr[1]! * n[1]! + cr[2]! * n[2]!).toBeGreaterThan(0);
+      facesSeen.add(n.join(","));
+    }
+    expect(facesSeen.size).toBe(6);
+  });
 });
 
 describe("createPlaneGeometry", () => {

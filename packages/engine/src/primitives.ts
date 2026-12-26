@@ -88,40 +88,40 @@ export function createBoxGeometry(
       // +X
       normal: [1, 0, 0],
       corners: [
-        [hx, -hy, -hz],
         [hx, -hy, hz],
-        [hx, hy, hz],
+        [hx, -hy, -hz],
         [hx, hy, -hz],
+        [hx, hy, hz],
       ],
     },
     {
       // -X
       normal: [-1, 0, 0],
       corners: [
-        [-hx, -hy, hz],
         [-hx, -hy, -hz],
-        [-hx, hy, -hz],
+        [-hx, -hy, hz],
         [-hx, hy, hz],
+        [-hx, hy, -hz],
       ],
     },
     {
       // +Y
       normal: [0, 1, 0],
       corners: [
-        [-hx, hy, -hz],
-        [hx, hy, -hz],
-        [hx, hy, hz],
         [-hx, hy, hz],
+        [hx, hy, hz],
+        [hx, hy, -hz],
+        [-hx, hy, -hz],
       ],
     },
     {
       // -Y
       normal: [0, -1, 0],
       corners: [
-        [-hx, -hy, hz],
-        [hx, -hy, hz],
-        [hx, -hy, -hz],
         [-hx, -hy, -hz],
+        [hx, -hy, -hz],
+        [hx, -hy, hz],
+        [-hx, -hy, hz],
       ],
     },
   ];
