@@ -42,6 +42,13 @@ shows draw calls / fps.</p>
 const out = document.querySelector('#out');
 const log = (...a) => { out.textContent += '\n' + a.join(' '); };
 const result = { when: new Date().toISOString(), userAgent: navigator.userAgent,
+  // #112 Chrome leg: name the browser so a real-device paste is
+  // self-identifying (Chrome vs Safari) instead of a raw UA string.
+  // CriOS = Chrome on iOS (WebKit under the hood, same as Safari).
+  browser: /CriOS/.test(navigator.userAgent) ? 'Chrome (iOS)'
+    : /EdgiOS/.test(navigator.userAgent) ? 'Edge (iOS)'
+    : /Chrome/.test(navigator.userAgent) ? 'Chrome'
+    : /Safari/.test(navigator.userAgent) ? 'Safari' : 'other',
   webgl2: null, webgpu: null, drawCalls: 0, fps: 0, frames: 0, error: null, errors: [] };
 
 // ---- geometry: 24-vertex indexed box (same layout as createBoxGeometry) ----
@@ -681,7 +688,7 @@ else {
       window.__lumenDemo__ = result;
       log('DEMO_JSON ' + JSON.stringify(result));
       log('PERF_JSON ' + JSON.stringify({ fps: result.fps, drawCalls: frameDrawCalls,
-        triangles: frameTriangles, ok,
+        triangles: frameTriangles, ok, browser: result.browser,
         budget: { desktopFps: 60, mobileFps: 30, maxDrawCalls: 100 },
         device: 'pending Brady manual run (desktop Chrome + iPhone)' }));
     }
