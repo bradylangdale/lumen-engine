@@ -180,7 +180,7 @@ else {
     result.webgl2Vendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
     result.webgl2Renderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
   }
-  const vs = `attribute vec3 position; attribute vec3 normal;
+   const vs = `attribute vec3 position; attribute vec3 normal;
     uniform mat4 viewProj; uniform mat4 model;
     varying vec3 vNormal; varying vec3 vWorld;
     void main(){ vec4 w = model * vec4(position,1.0);
@@ -615,16 +615,48 @@ else {
     requestAnimationFrame(frame);
   });
 
-  // Input: drag orbit, wheel dolly, arrows orbit, reset button.
-  let drag = null;
-  canvas.addEventListener('pointerdown', e => { drag = { id: e.pointerId, x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+  // Input: single-pointer drag orbits, two-pointer pinch dollies,
+  // wheel dollies, arrows orbit, reset button. Pointer Events cover
+  // mouse and touch alike (#79 mobile leg); touch-action:none on the
+  // canvas keeps the browser from stealing gestures.
+  const pointers = new Map();
+  let drag = null, pinchDist = 0;
+  const pinchDistance = () => {
+    const [a, b] = [...pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  canvas.addEventListener('pointerdown', e => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    canvas.setPointerCapture(e.pointerId);
+    if (pointers.size === 1) drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    if (pointers.size === 2) { drag = null; pinchDist = pinchDistance(); }
+  });
   canvas.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const d = pinchDistance();
+      if (pinchDist > 0 && d > 0) {
+        cam.distance = Math.min(100, Math.max(0.5, cam.distance * (pinchDist / d)));
+      }
+      pinchDist = d;
+      return;
+    }
     if (!drag || e.pointerId !== drag.id) return;
     cam.azimuth -= (e.clientX - drag.x) * 0.005;
     cam.polar = Math.min(Math.PI - 1e-3, Math.max(1e-3, cam.polar - (e.clientY - drag.y) * 0.005));
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
-  canvas.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) drag = null; });
+  const endPointer = e => {
+    pointers.delete(e.pointerId);
+    if (drag?.id === e.pointerId) drag = null;
+    if (pointers.size === 1) {
+      const [p] = [...pointers.values()];
+      drag = { id: [...pointers.keys()][0], x: p.x, y: p.y };
+    }
+  };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     cam.distance = Math.min(100, Math.max(0.5, cam.distance * (e.deltaY > 0 ? 1.1 : 0.9)));
