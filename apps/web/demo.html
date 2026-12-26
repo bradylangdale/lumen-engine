@@ -286,8 +286,17 @@ else {
   // 8079648409 on 528db70: "back faces are invisible"). At z=−1.6 both
   // are within lightRadius 2.5 of the back face (dist 2.28, ndl 0.47);
   // ±X shading is unchanged in kind (n·toLight depends only on dx).
+  // Brady 8082768305 on 46a5f5f: still only 3 faces during an orbit.
+  // Winding was already verified (all 12 triangles dot +4, no CULL_FACE),
+  // so this was lighting: at lightRadius 2.5 every point light sits
+  // 2.3–2.7 from a face centre, so pow(1-d/R, 2) attenuates diffuse to
+  // 0–0.02 and only the key-lit +X/+Y/+Z faces stood out; the other
+  // three were flat env-only. Radius 4.0 lifts every face to 0.14–0.31
+  // point radiance (face-centre calc, same shader math); moving one
+  // bottom-front light to (0, -2.2, -1.6) gives the -Y face a light
+  // below it instead of only front-bottom lights at z=+1.8.
   const CLUSTER_LIGHTS = [
-    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [2.6, -1.2, 1.8],
+    [-1.8, 1.2, 1.8], [1.8, 1.2, 1.8], [-1.8, -1.2, 1.8], [0, -2.2, -1.6],
     [0, 2.2, 1.2], [1.6, 2.2, 1.2], [-2.0, 0, -1.6], [2.0, 0, -1.6],
   ];
   const uLightPos = [], uLightColor = [];
@@ -300,7 +309,7 @@ else {
     const t = i / (CLUSTER_LIGHTS.length - 1); // warm -> cool gradient
     gl.uniform3f(uLightColor[i], 1.0, 0.95 - 0.15 * t, 0.85 - 0.25 * t);
   }
-  gl.uniform1f(uLightRadius, 2.5);
+  gl.uniform1f(uLightRadius, 4.0); // was 2.5: attenuated every point light to ~0 (see 8082768305 note above)
   gl.uniform3f(uEnv, 1.0, 1.0, 1.0); // #42 uniform env, radiance 1.0
   const KEY_LIGHT_POS = [4, 6, 4]; // directional key, casts the shadow map
   gl.uniform3f(uKeyPos, ...KEY_LIGHT_POS);
