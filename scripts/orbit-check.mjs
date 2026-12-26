@@ -2,9 +2,12 @@
 // Orbit regression check (#116/#117): the visual gate shoots only the
 // fixed initial camera, so a winding/normal bug that hides back faces
 // during an orbit passed CI while Brady saw "only 3 faces" on iPhone.
-// This check drags the orbit camera through azimuths and asserts the
-// box is present with >= 2 distinct flat-shaded face tones at an
-// orbited azimuth (front + side), plus __lumen ok:true at every stop.
+// This check drags the orbit camera through azimuths (front + side) and
+// through polar extremes (top + bottom, Brady 8083860472 on 901b5c9:
+// "top, right, front" only — the horizontal-only version never proved
+// the -Y face), asserting the box is present with >= 2 distinct
+// flat-shaded face tones at each orbited stop, plus __lumen ok:true
+// at every stop.
 // Pixel readback uses preserveDrawingBuffer (demo.html sets it) via a
 // 2D copy canvas — no pngjs/pixelmatch needed.
 // Usage: node scripts/orbit-check.mjs [--out orbit-check.json] [--out-dir DIR]
@@ -79,7 +82,19 @@ async function drag(dx) {
 }
 await drag(400); await record('azimuth-after-drag-400px');
 await drag(400); await record('azimuth-after-drag-800px-total');
-const orbited = stops.filter((s) => s.name.startsWith('azimuth-after'));
+// Polar leg via arrow keys (demo.html keydown: ArrowDown polar += 0.1,
+// ArrowUp polar -= 0.1). A 300px pointer drag overshoots past the
+// ground plane (y=-1.2): camera y = -5*cos(pi/2+1.5) < -1.2 puts the
+// ground in front of the box and boxPixels drops to 0. Two ArrowDowns
+// (polar pi/2 -> 1.77, camera y ~-0.9, above the ground, -Y in view),
+// then four ArrowUps (polar -> 1.37, camera y ~+1.5, +Y in view).
+async function arrowPolar(key, count) {
+  for (let i = 0; i < count; i++) { await page.keyboard.press(key); await new Promise((r) => setTimeout(r, 150)); }
+  await new Promise((r) => setTimeout(r, 500));
+}
+await arrowPolar('ArrowDown', 2); await record('polar-arrowdown-2x-bottom');
+await arrowPolar('ArrowUp', 4); await record('polar-arrowup-4x-top');
+const orbited = stops.filter((s) => s.name.startsWith('azimuth-after') || s.name.startsWith('polar-'));
 const pass = stops.every((s) => s.ok) && orbited.every((s) => s.boxPixels > 500 && s.distinctTones >= 2);
 const report = { pass, stops };
 writeFileSync(outPath, JSON.stringify(report, null, 2));
