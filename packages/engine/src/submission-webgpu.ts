@@ -14,6 +14,17 @@
  * keeping the generated artifact import-free.
  */
 
+import {
+  type ClusterGrid,
+  clusterAssignmentWgsl,
+  clusterBufferSizes,
+  clusterDispatch,
+  encodeClusterLights,
+  encodeClusterParams,
+  encodeSubmissionClusterLights,
+  type PointLight,
+  packClusterUniforms,
+} from "./clusters";
 import { encodeSDFHalf } from "./sdf";
 import type {
   EngineRenderer,
@@ -84,6 +95,10 @@ export class WebGPURenderer implements EngineRenderer {
   ) => any;
   private layout: any;
   private texLayout: any;
+  private clusterLayout: any;
+  private clusterComputeLayout: any;
+  private clusterPipelineCache = new Map<string, any>();
+  private dummyClusterGroup: any;
   private materialTextures = new WeakMap<object, { tex: any; sampler: any }>();
   private depthTex: any;
   private frameTex: any;
@@ -291,6 +306,52 @@ export class WebGPURenderer implements EngineRenderer {
     const texPipelineLayout = r.device.createPipelineLayout({
       bindGroupLayouts: [r.layout, r.texLayout],
     });
+    // #418: @group(2) cluster buffers, read by the fragment shader.
+    r.clusterLayout = r.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: 0x2, buffer: { type: "uniform" } },
+        { binding: 1, visibility: 0x2, buffer: { type: "storage" } },
+        { binding: 2, visibility: 0x2, buffer: { type: "storage" } },
+        { binding: 3, visibility: 0x2, buffer: { type: "storage" } },
+        { binding: 4, visibility: 0x2, buffer: { type: "storage" } },
+      ],
+    });
+    // Compute layout for the count -> prefix -> fill passes.
+    r.clusterComputeLayout = r.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: 0x4, buffer: { type: "uniform" } },
+        {
+          binding: 1,
+          visibility: 0x4,
+          buffer: { type: "storage", hasDynamicOffset: false },
+        },
+        {
+          binding: 2,
+          visibility: 0x4,
+          buffer: { type: "storage", hasDynamicOffset: false },
+        },
+        {
+          binding: 3,
+          visibility: 0x4,
+          buffer: { type: "storage", hasDynamicOffset: false },
+        },
+        {
+          binding: 4,
+          visibility: 0x4,
+          buffer: { type: "storage", hasDynamicOffset: false },
+        },
+        {
+          binding: 5,
+          visibility: 0x4,
+          buffer: { type: "storage", hasDynamicOffset: false },
+        },
+      ],
+    });
+    // Rebuild texPipelineLayout with @group(2) (mkPipeline below uses
+    // it): the fragment shader declares clusterU unconditionally.
+    const texPipelineLayoutWithClusters = r.device.createPipelineLayout({
+      bindGroupLayouts: [r.layout, r.texLayout, r.clusterLayout],
+    });
     // #261: variants by cull / depthWrite (BLEND) / winding flip.
     const mkPipeline = (
       topology: string,
@@ -300,7 +361,7 @@ export class WebGPURenderer implements EngineRenderer {
       flip: boolean,
     ) =>
       r.device.createRenderPipeline({
-        layout: texPipelineLayout,
+        layout: texPipelineLayoutWithClusters,
         vertex: {
           module,
           entryPoint: tex ? "vsTex" : "vs",
@@ -790,6 +851,171 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     return tex;
   }
 
+  /** #418: dispatch count -> prefix -> fill compute passes for
+   * scene.clusters and return the @group(2) bind group the main
+   * render pass binds. Lights are transformed to view space for
+   * the compute passes (WGSL AABBs are view-space); the fragment
+   * group carries world-space lights + the view matrix. */
+  private dispatchClusters(encoder: any, scene: SubmissionScene): any {
+    const clusters = scene.clusters!;
+    const grid: ClusterGrid = clusters.grid;
+    const view = clusters.view;
+    const w = this.canvas?.width ?? 1;
+    const h = this.canvas?.height ?? 1;
+    const d = this.device;
+    const STORAGE = 0x20,
+      COPY_DST = 0x08,
+      UNIFORM = 0x40;
+    const sizes = clusterBufferSizes(grid);
+    const viewLights: PointLight[] = clusters.lights.map((l) => {
+      const p = l.position;
+      const x = view[0]! * p[0] + view[4]! * p[1] + view[8]! * p[2] + view[12]!;
+      const y = view[1]! * p[0] + view[5]! * p[1] + view[9]! * p[2] + view[13]!;
+      const z =
+        view[2]! * p[0] + view[6]! * p[1] + view[10]! * p[2] + view[14]!;
+      return {
+        position: [x, y, z] as [number, number, number],
+        radius: l.radius,
+      };
+    });
+    const mk = (bytes: number) =>
+      d.createBuffer({ size: Math.max(4, bytes), usage: STORAGE | COPY_DST });
+    const zeroU32 = (n: number) => {
+      const buf = mk(n * 4);
+      d.queue.writeBuffer(buf, 0, new Uint32Array(n));
+      return buf;
+    };
+    const computeLightsBuf = mk(encodeClusterLights(viewLights).byteLength);
+    d.queue.writeBuffer(computeLightsBuf, 0, encodeClusterLights(viewLights));
+    const indicesBuf = mk(sizes.indices * 4);
+    const offsetsBuf = zeroU32(sizes.offsets);
+    const countsBuf = zeroU32(sizes.counts);
+    const rawCountsBuf = zeroU32(sizes.rawCounts);
+    const paramsBuf = d.createBuffer({ size: 32, usage: UNIFORM | COPY_DST });
+    d.queue.writeBuffer(paramsBuf, 0, encodeClusterParams(grid));
+    const key = `${grid.clusterX}x${grid.clusterY}x${grid.depthSlices}x${grid.maxLightsPerCluster}`;
+    let pipeline: any = this.clusterPipelineCache.get(key);
+    if (!pipeline) {
+      const module = d.createShaderModule({
+        code: clusterAssignmentWgsl(grid),
+      });
+      pipeline = d.createComputePipeline({
+        layout: d.createPipelineLayout({
+          bindGroupLayouts: [this.clusterComputeLayout],
+        }),
+        compute: { module, entryPoint: "countMain" },
+      });
+      // One pipeline per entry point: count and fill share the
+      // layout; prefix uses the same bind group.
+      this.clusterPipelineCache.set(key, {
+        count: pipeline,
+        prefix: d.createComputePipeline({
+          layout: d.createPipelineLayout({
+            bindGroupLayouts: [this.clusterComputeLayout],
+          }),
+          compute: { module, entryPoint: "prefixMain" },
+        }),
+        fill: d.createComputePipeline({
+          layout: d.createPipelineLayout({
+            bindGroupLayouts: [this.clusterComputeLayout],
+          }),
+          compute: { module, entryPoint: "fillMain" },
+        }),
+      });
+      pipeline = this.clusterPipelineCache.get(key);
+    }
+    const computeGroup = d.createBindGroup({
+      layout: this.clusterComputeLayout,
+      entries: [
+        { binding: 0, resource: { buffer: paramsBuf } },
+        { binding: 1, resource: { buffer: computeLightsBuf } },
+        { binding: 2, resource: { buffer: indicesBuf } },
+        { binding: 3, resource: { buffer: offsetsBuf } },
+        { binding: 4, resource: { buffer: countsBuf } },
+        { binding: 5, resource: { buffer: rawCountsBuf } },
+      ],
+    });
+    const disp = clusterDispatch(grid);
+    const run = (p: any, xyz: [number, number, number]) => {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(p);
+      pass.setBindGroup(0, computeGroup);
+      pass.dispatchWorkgroups(xyz[0], xyz[1], xyz[2]);
+      pass.end();
+    };
+    run(pipeline.count, disp.count);
+    run(pipeline.prefix, disp.prefix);
+    run(pipeline.fill, disp.fill);
+    // Fragment group: world-space lights + view matrix.
+    const fragLightsBuf = mk(
+      encodeSubmissionClusterLights(clusters.lights).byteLength,
+    );
+    d.queue.writeBuffer(
+      fragLightsBuf,
+      0,
+      encodeSubmissionClusterLights(clusters.lights),
+    );
+    const clusterUniformBuf = d.createBuffer({
+      size: 128,
+      usage: UNIFORM | COPY_DST,
+    });
+    d.queue.writeBuffer(
+      clusterUniformBuf,
+      0,
+      packClusterUniforms(grid, view, [w, h], true),
+    );
+    return d.createBindGroup({
+      layout: this.clusterLayout,
+      entries: [
+        { binding: 0, resource: { buffer: clusterUniformBuf } },
+        { binding: 1, resource: { buffer: fragLightsBuf } },
+        { binding: 2, resource: { buffer: indicesBuf } },
+        { binding: 3, resource: { buffer: offsetsBuf } },
+        { binding: 4, resource: { buffer: countsBuf } },
+      ],
+    });
+  }
+
+  private dummyClusterBindGroup(): any {
+    if (this.dummyClusterGroup) return this.dummyClusterGroup;
+    const d = this.device;
+    const STORAGE = 0x20,
+      COPY_DST = 0x08,
+      UNIFORM = 0x40;
+    const one = d.createBuffer({ size: 4, usage: STORAGE | COPY_DST });
+    const uniformBuf = d.createBuffer({ size: 128, usage: UNIFORM | COPY_DST });
+    d.queue.writeBuffer(
+      uniformBuf,
+      0,
+      packClusterUniforms(
+        {
+          clusterX: 1,
+          clusterY: 1,
+          depthSlices: 1,
+          fovY: Math.PI / 3,
+          aspect: 1,
+          near: 0.1,
+          far: 100,
+          maxLightsPerCluster: 1,
+        },
+        new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+        [1, 1],
+        false,
+      ),
+    );
+    this.dummyClusterGroup = d.createBindGroup({
+      layout: this.clusterLayout,
+      entries: [
+        { binding: 0, resource: { buffer: uniformBuf } },
+        { binding: 1, resource: { buffer: one } },
+        { binding: 2, resource: { buffer: one } },
+        { binding: 3, resource: { buffer: one } },
+        { binding: 4, resource: { buffer: one } },
+      ],
+    });
+    return this.dummyClusterGroup;
+  }
+
   /** SDF volume texture (#415): r16float 3D, cached per field
    *  object, re-uploaded on version bump; dummy 1^3 without SDF. */
   private sdfTexture(sdf: SubmissionSDF | undefined) {
@@ -865,6 +1091,9 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     };
     const clear = scene.clearColor ?? [0.02, 0.04, 0.12, 1];
     const encoder = this.device.createCommandEncoder();
+    const clusterGroup = scene.clusters
+      ? this.dispatchClusters(encoder, scene)
+      : this.dummyClusterBindGroup();
     let shadowTriangles = 0;
     const plan = shadowPlan(scene, true);
     if (plan) {
@@ -1097,6 +1326,7 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, bindGroup);
       pass.setBindGroup(1, this.materialBindGroup(mesh));
+      pass.setBindGroup(2, clusterGroup);
       pass.setVertexBuffer(0, vbo);
       if (uvb && tanb) {
         pass.setVertexBuffer(1, uvb);

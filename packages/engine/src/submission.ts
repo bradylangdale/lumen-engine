@@ -28,6 +28,7 @@ import {
 
 export type { SubmissionTexture } from "./textures";
 
+import type { ClusterGrid, SubmissionClusterLight } from "./clusters";
 import { mat4LookAt, mat4Multiply, mat4Perspective } from "./math";
 import type { SDFField } from "./sdf";
 import {
@@ -244,6 +245,15 @@ export interface SubmissionScene {
   exposure?: number;
   /** Point light for `lit`/`gi` modes (shadow opt-in, #250). */
   light?: SubmissionLight;
+  /**
+   * Clustered point lights (#418), WebGPU only: the renderer
+   * dispatches count -> prefix -> fill compute passes before the
+   * render pass and the fragment shader reads the resulting
+   * buffers by screen cell + depth slice. WebGL2 ignores it (the
+   * per-material `light` path applies). `view` is the column-major
+   * world->view matrix matching the fragment's view-space varying.
+   */
+  clusters?: SubmissionClusters;
   /** Ambient term for `lit` mode. */
   ambient?: number;
   /** SH2 probe coefficients, 27 floats, for `sh2` mode. */
@@ -298,6 +308,16 @@ export interface SubmissionSDF {
   intensity?: number;
   /** Re-upload version for in-place re-bakes. */
   version?: number;
+}
+
+/**
+ * Clustered point lights (#418): world-space lights + grid + the
+ * world->view matrix the fragment shader uses for depth slices.
+ */
+export interface SubmissionClusters {
+  lights: readonly SubmissionClusterLight[];
+  grid: ClusterGrid;
+  view: Float32Array;
 }
 
 /**
@@ -546,6 +566,21 @@ export async function createEngineRenderer(
  * fails with an explicit reason. Moved from the M1 demo page into
  * the engine (#204) — demos must not hand-roll lane code.
  */
+/**
+ * WebGL2 availability probe (#418): throwaway canvas feature-detect
+ * moved into the engine so demos don't hand-roll lane code (#204 gate).
+ */
+export function probeWebGL2(): { present: boolean; reason?: string } {
+  try {
+    const probe = document.createElement("canvas");
+    return probe.getContext("webgl2")
+      ? { present: true }
+      : { present: false, reason: "getContext('webgl2') returned null" };
+  } catch {
+    return { present: false, reason: "getContext('webgl2') threw" };
+  }
+}
+
 export async function probeWebGPU(): Promise<any> {
   const navigator: any = (globalThis as any).navigator;
   const GPUBufferUsage: any = (globalThis as any).GPUBufferUsage;

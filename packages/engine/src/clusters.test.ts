@@ -15,6 +15,10 @@ import {
   encodeClusterLights,
   encodeClusterParams,
   encodeClusterTexture,
+  encodeSubmissionClusterLights,
+  executeClusterAssignment,
+  manyLightScene,
+  packClusterUniforms,
   validateClusterGrid,
 } from "./clusters";
 import { mat4Identity } from "./math";
@@ -258,5 +262,115 @@ describe("clusterAssignmentWgsl", () => {
     const tex = encodeClusterTexture(a);
     expect(tex.width).toBe(864);
     expect(tex.height).toBe(23);
+  });
+});
+
+describe("executeClusterAssignment (#418 dispatch executor)", () => {
+  it("matches assignLights offsets/counts/indices/dropped on demo lights", () => {
+    const lights = clusterDemoLights();
+    const ref = assignLights(lights, grid, mat4Identity());
+    const got = executeClusterAssignment(lights, grid);
+    expect(got.indices.length).toBe(clusterBufferSizes(grid).indices);
+    expect(Array.from(got.offsets)).toEqual(Array.from(ref.offsets));
+    expect(Array.from(got.counts)).toEqual(Array.from(ref.counts));
+    expect(Array.from(got.dropped)).toEqual(Array.from(ref.dropped));
+    expect(Array.from(got.indices.subarray(0, ref.total))).toEqual(
+      Array.from(ref.indices),
+    );
+    expect(got.total).toBe(ref.total);
+    // Raw counts are the uncapped candidate counts.
+    for (let c = 0; c < clusterCount(grid); c++) {
+      expect(got.rawCounts[c]!).toBe(ref.counts[c]! + ref.dropped[c]!);
+    }
+  });
+
+  it("matches assignLights on a 64-light manyLightScene", () => {
+    const lights = manyLightScene(64);
+    const ref = assignLights(lights, grid, mat4Identity());
+    const got = executeClusterAssignment(lights, grid);
+    expect(Array.from(got.counts)).toEqual(Array.from(ref.counts));
+    expect(Array.from(got.indices.subarray(0, ref.total))).toEqual(
+      Array.from(ref.indices),
+    );
+    expect(got.total).toBe(ref.total);
+  });
+
+  it("negative control: dispatch skipped => every buffer zeroed, total 0", () => {
+    const lights = clusterDemoLights();
+    const got = executeClusterAssignment(lights, grid, { dispatch: false });
+    expect(got.total).toBe(0);
+    expect(got.counts.every((c) => c === 0)).toBe(true);
+    expect(got.offsets.every((o) => o === 0)).toBe(true);
+    expect(got.indices.every((v) => v === 0)).toBe(true);
+    expect(assignLights(lights, grid, mat4Identity()).total).toBeGreaterThan(0);
+  });
+
+  it("manyLightScene is deterministic and scales 16/64/256", () => {
+    expect(manyLightScene(16)).toEqual(manyLightScene(16));
+    expect(manyLightScene(16).length).toBe(16);
+    expect(manyLightScene(64).length).toBe(64);
+    expect(manyLightScene(256).length).toBe(256);
+    expect(() => manyLightScene(0)).toThrow(RangeError);
+    expect(() => manyLightScene(1.5)).toThrow(RangeError);
+    const scaleGrid: ClusterGrid = {
+      clusterX: 4,
+      clusterY: 4,
+      depthSlices: 3,
+      fovY: Math.PI / 3,
+      aspect: 1,
+      near: 0.1,
+      far: 100,
+      maxLightsPerCluster: 23,
+    };
+    const totals = [16, 64, 256].map(
+      (n) => executeClusterAssignment(manyLightScene(n), scaleGrid).total,
+    );
+    expect(totals[1]).toBeGreaterThan(totals[0]!);
+    expect(totals[2]).toBeGreaterThan(totals[1]!);
+  });
+
+  it("encodeSubmissionClusterLights packs 32-byte position+radius, colour+intensity", () => {
+    const buf = encodeSubmissionClusterLights([
+      {
+        position: [1, 2, 3],
+        color: [0.5, 0.25, 0.125],
+        radius: 4,
+        intensity: 2,
+      },
+      { position: [0, 0, 0], color: [1, 1, 1], radius: 1 },
+    ]);
+    expect(buf.length).toBe(16);
+    expect(Array.from(buf.subarray(0, 8))).toEqual([
+      1, 2, 3, 4, 0.5, 0.25, 0.125, 2,
+    ]);
+    expect(Array.from(buf.subarray(8, 16))).toEqual([0, 0, 0, 1, 1, 1, 1, 1]);
+  });
+
+  it("packClusterUniforms lays out view, dims, range, viewport", () => {
+    const grid: ClusterGrid = {
+      clusterX: 4,
+      clusterY: 3,
+      depthSlices: 2,
+      fovY: Math.PI / 3,
+      aspect: 2,
+      near: 0.5,
+      far: 50,
+      maxLightsPerCluster: 7,
+    };
+    const packed = packClusterUniforms(grid, mat4Identity(), [640, 480], true);
+    expect(packed.length).toBe(32);
+    expect(packed[0]).toBe(1);
+    expect(packed[16]).toBe(4);
+    expect(packed[18]).toBe(2);
+    expect(packed[20]).toBe(0.5);
+    expect(packed[22]).toBe(1);
+    expect(packed[24]).toBe(640);
+    expect(packed[25]).toBe(480);
+    expect(packClusterUniforms(grid, mat4Identity(), [1, 1], false)[22]).toBe(
+      0,
+    );
+    expect(() =>
+      packClusterUniforms(grid, new Float32Array(3), [1, 1], true),
+    ).toThrow(RangeError);
   });
 });

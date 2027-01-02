@@ -26,7 +26,6 @@ export const ENTRY_MODULES = new Set(['index', 'raw', 'raw.d']);
 export const ALLOWLIST = {
   bake: { parent: '#146', reason: 'M2-5 light-bake fixture data (gen-m2-bake), consumed by bake fixtures, not the web bundle' },
   camera: { parent: '#45', reason: 'orbit camera consumed by renderer/smoke-demo (index re-export only)' },
-  clusters: { parent: '#44', reason: 'clustered light culling consumed by renderer/smoke-demo (index re-export only)' },
   counts: { parent: '#87', reason: '__candela debug draw counting, consumed only via index re-export' },
   csm: { parent: '#144', reason: 'cascaded shadow maps consumed by bake (allowlisted) and tests' },
   device: { parent: '#43', reason: 'RenderDevice abstraction consumed by renderer/smoke-demo (index re-export only)' },

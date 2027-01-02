@@ -1,0 +1,161 @@
+<!doctype html>
+<!-- Clustered light assignment demo (#418): the dispatch executor
+     executeClusterAssignment() runs over manyLightScene(64) on the
+     DEFAULT_CLUSTER_GRID (16x9x6). Each canvas cell is one (x,y)
+     screen cell; brightness is the MAX assigned-light count across
+     depth slices for that cell (depth slices share the cell, so the
+     heatmap shows where lights land, not a single slice). With the
+     dispatch ON the grid lights up; with the dispatch SKIPPED
+     (dispatch:false, the negative control) every buffer stays zero
+     and the frame is black — the toggle is the proof. The executor
+     result is checked for parity with the CPU reference assignLights()
+     (offsets/counts/indices/dropped). Tier gate (stated, not silent):
+     this leg runs the headless dispatch executor on the same buffer
+     contract the WebGPU WGSL passes write (count -> prefix -> fill);
+     the fragment-shader consumption of the dispatched buffers is the
+     remaining next increment, not claimed here. The WebGL2 tier leg is
+     implemented below: a probe canvas detects WebGL2 and the page
+     labels the lane + the per-cluster cap instead of claiming a
+     fragment shader. Scaling (16/64/256 assignment ms) is measured
+     best-of-3 on this page and published in __clusterReport.
+     Contract: window.__clusterReport (published only after both legs
+     ran) + window.__clusterToggle() for the check script. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candela — clustered light assignment (#418)</title>
+<style>
+body{font:14px/1.5 system-ui;margin:0;background:#0d1117;color:#e6edf3}
+main{max-width:960px;margin:0 auto;padding:1rem}
+#scene{width:100%;height:auto;display:block;background:#0a0e14;border:1px solid #30363d;border-radius:8px}
+.controls{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.75rem 0}
+button{font:600 15px system-ui;padding:.7rem 1.2rem;border-radius:8px;border:1px solid #30363d;background:#1f6feb;color:#fff;cursor:pointer;min-height:44px}
+pre{background:#161b22;padding:1rem;border-radius:8px;white-space:pre-wrap;word-break:break-word}
+</style></head>
+<body>
+<main>
+<h1>Clustered light assignment — dispatch demo (#418)</h1>
+<p>64 seeded point lights (<code>manyLightScene(64)</code>) assigned
+into the 16×9×6 froxel grid by the dispatch executor
+(<code>executeClusterAssignment</code>: count → prefix-sum → fill over
+the WGSL buffer contract). Each cell is coloured by the highest
+assigned-light count across depth slices. Toggle the dispatch off and
+the frame goes black: no dispatch, no lights — the negative control.</p>
+<p><strong>Tier gate (stated, not silent):</strong> headless dispatch
+executor leg only; fragment-shader consumption of the dispatched
+buffers is the next increment. <span id="tier">WebGL2 tier: probing…</span></p>
+<canvas id="scene" width="480" height="270"></canvas>
+<div class="controls">
+<button id="toggle" type="button">Clustered dispatch: ON — click to skip dispatch</button>
+<span id="status" role="status">computing…</span>
+</div>
+<pre id="out"></pre>
+</main>
+<script type="module">
+import { DEFAULT_CLUSTER_GRID, assignLights, executeClusterAssignment, manyLightScene, probeWebGL2 } from './engine.js';
+
+const W = 480, H = 270;
+const GX = DEFAULT_CLUSTER_GRID.clusterX, GY = DEFAULT_CLUSTER_GRID.clusterY;
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const outEl = document.getElementById('out');
+const lights = manyLightScene(64);
+const grid = DEFAULT_CLUSTER_GRID;
+
+function aggregate(result) {
+  const agg = new Uint8Array(GX * GY);
+  for (let slice = 0; slice < grid.depthSlices; slice++) {
+    for (let y = 0; y < GY; y++) {
+      for (let x = 0; x < GX; x++) {
+        const idx = (slice * GY + y) * GX + x;
+        if (result.counts[idx] > agg[y * GX + x]) agg[y * GX + x] = result.counts[idx];
+      }
+    }
+  }
+  return agg;
+}
+
+function render(dispatch) {
+  const result = executeClusterAssignment(lights, grid, { dispatch });
+  const agg = aggregate(result);
+  const img = ctx.createImageData(W, H);
+  const data = img.data;
+  for (let py = 0; py < H; py++) {
+    const cy = Math.min(GY - 1, Math.floor((py / H) * GY));
+    for (let px = 0; px < W; px++) {
+      const cx = Math.min(GX - 1, Math.floor((px / W) * GX));
+      const count = agg[cy * GX + cx] ?? 0;
+      const o = (py * W + px) * 4;
+      if (count === 0) { data[o] = 8; data[o + 1] = 8; data[o + 2] = 12; }
+      else {
+        const v = Math.min(1, count / grid.maxLightsPerCluster);
+        data[o] = 255; data[o + 1] = Math.round(60 + 195 * v); data[o + 2] = 30;
+      }
+      data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  let lum = 0;
+  for (let i = 0; i < data.length; i += 4) lum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+  return { result, meanLuminance: lum / (W * H) };
+}
+
+const on = render(true);
+const ref = assignLights(lights, grid);
+// WebGL2 tier leg: probe a throwaway canvas — the label states the
+// lane and the per-cluster cap; no fragment-shader claim.
+const webgl2Available = probeWebGL2().present;
+const tier = webgl2Available ? 'webgl2' : 'no-webgl2';
+document.getElementById('tier').textContent =
+  `WebGL2 tier: ${tier} — CPU dispatch executor, capped at ${grid.maxLightsPerCluster} lights/cluster (no fragment-shader consumption yet).`;
+// Scaling leg: best-of-3 assignment ms for 16/64/256 lights on the
+// same grid, named lane/hardware/resolution (correctness only on
+// SwiftShader; perf is executor CPU time, not a frame render).
+const scaling = [16, 64, 256].map((count) => {
+  const scene = manyLightScene(count);
+  let best = Infinity, total = 0;
+  for (let i = 0; i < 3; i++) {
+    const t0 = performance.now();
+    const r = executeClusterAssignment(scene, grid, { dispatch: true });
+    const dt = performance.now() - t0;
+    if (dt < best) { best = dt; total = r.total; }
+  }
+  return { count, total, ms: Math.round(best * 100) / 100, lane: 'headless-executor', resolution: `${W}x${H}` };
+});
+const parity = on.result.total === ref.total &&
+  on.result.counts.every((c, i) => c === ref.counts[i]) &&
+  on.result.offsets.every((c, i) => c === ref.offsets[i]) &&
+  on.result.dropped.every((c, i) => c === ref.dropped[i]) &&
+  Array.from(on.result.indices.subarray(0, ref.total)).every((v, i) => v === ref.indices[i]);
+const off = render(false);
+const report = {
+  ok: parity && on.result.total > 0 && off.result.total === 0 && on.meanLuminance > off.meanLuminance,
+  parity,
+  lightCount: lights.length,
+  grid: { clusterX: GX, clusterY: GY, depthSlices: grid.depthSlices, maxLightsPerCluster: grid.maxLightsPerCluster },
+  onTotal: on.result.total, offTotal: off.result.total,
+  onMeanLuminance: on.meanLuminance, offMeanLuminance: off.meanLuminance,
+  onDropped: Array.from(on.result.dropped).reduce((a, b) => a + b, 0),
+  hardware: navigator.userAgent,
+  tier, webgl2Available, cappedLightCount: grid.maxLightsPerCluster,
+  scaling,
+};
+render(true);
+statusEl.textContent = `dispatch ON — ${on.result.total} assignments across ${GX}x${GY}x${grid.depthSlices} clusters (parity ${parity ? 'PASS' : 'FAIL'})`;
+outEl.textContent = JSON.stringify(report, null, 2);
+window.__clusterReport = report;
+let dispatchOn = true;
+window.__clusterToggle = () => {
+  dispatchOn = !dispatchOn;
+  const r = render(dispatchOn);
+  document.getElementById('toggle').textContent = dispatchOn
+    ? 'Clustered dispatch: ON — click to skip dispatch'
+    : 'Clustered dispatch: OFF — click to run dispatch';
+  statusEl.textContent = dispatchOn
+    ? `dispatch ON — ${r.result.total} assignments`
+    : 'dispatch OFF — buffers zeroed (negative control)';
+  return { dispatchOn, total: r.result.total, meanLuminance: r.meanLuminance };
+};
+document.getElementById('toggle').addEventListener('click', () => window.__clusterToggle());
+</script>
+</body></html>

@@ -53,6 +53,7 @@ struct VertexOut {
   @location(0) worldPos: vec3f, @location(1) normal: vec3f,
   @location(2) color: vec3f, @builtin(position) position: vec4f,
   @location(3) uv: vec2f, @location(4) tangent: vec4f,
+  @location(5) viewPos: vec3f,
 }
 @vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f,
               @location(2) color: vec3f) -> VertexOut {
@@ -64,6 +65,7 @@ struct VertexOut {
   o.position = u.viewProj * world;
   o.uv = vec2f(0.0);
   o.tangent = vec4f(0.0);
+  o.viewPos = (clusterU.view * vec4f(world, 1.0)).xyz;
   return o;
 }
 // Textured entry (#260): same output, plus UV + tangent attributes.
@@ -78,6 +80,7 @@ struct VertexOut {
   o.position = u.viewProj * world;
   o.uv = uvIn;
   o.tangent = tangentIn;
+  o.viewPos = (clusterU.view * vec4f(world, 1.0)).xyz;
   return o;
 }
 // Per-material textures (#260): bindings 0-9 = baseColor, metallicRoughness,
@@ -93,6 +96,22 @@ struct VertexOut {
 @group(1) @binding(7) var emissiveSamp: sampler;
 @group(1) @binding(8) var occlusionTex: texture_2d<f32>;
 @group(1) @binding(9) var occlusionSamp: sampler;
+// Clustered lights (#418): dispatch buffers written by the
+// count -> prefix -> fill compute passes, consumed here by
+// screen cell + exponential depth slice. group(2) is always
+// bound (dummy, enabled=0, on non-cluster frames).
+struct ClusterUniforms {
+  view: mat4x4f,
+  dims: vec4f,   // clusterX, clusterY, depthSlices, cap
+  range: vec4f,  // near, far, enabled, pad
+  viewport: vec2f, pad: vec2f,
+}
+struct ClusterLight { position: vec3f, radius: f32, color: vec3f, intensity: f32 };
+@group(2) @binding(0) var<uniform> clusterU: ClusterUniforms;
+@group(2) @binding(1) var<storage, read> clusterLights: array<ClusterLight>;
+@group(2) @binding(2) var<storage, read> clusterIndices: array<u32>;
+@group(2) @binding(3) var<storage, read> clusterOffsets: array<u32>;
+@group(2) @binding(4) var<storage, read> clusterCounts: array<u32>;
 fn hasTex(flag: f32) -> bool { return (i32(u.texFlags) & i32(flag)) != 0; }
 fn perturbNormal(nIn: vec3f, tangentIn: vec4f, uvIn: vec2f) -> vec3f {
   let n = normalize(nIn);
@@ -515,6 +534,26 @@ fn sdfSoftShadow(worldPos: vec3f, n: vec3f, fragXY: vec2f) -> f32 {
     rgb = base * (0.15 + shIrradiance(in.normal) / 3.14159265);
   }
   // Scene-level tonemap (#356): ACES + sRGB tail for modes without
+  // Clustered point lights (#418): cell from pixel position, slice
+  // from view depth; diffuse term only, no CPU fallback.
+  if (clusterU.range.z > 0.5) {
+    let cellX = clamp(u32(floor(in.position.x / clusterU.viewport.x * clusterU.dims.x)), 0u, u32(clusterU.dims.x) - 1u);
+    let cellY = clamp(u32(floor(in.position.y / clusterU.viewport.y * clusterU.dims.y)), 0u, u32(clusterU.dims.y) - 1u);
+    let depth = max(-in.viewPos.z, clusterU.range.x);
+    let sliceF = clamp(floor(log(depth / clusterU.range.x) / log(clusterU.range.y / clusterU.range.x) * clusterU.dims.z), 0.0, clusterU.dims.z - 1.0);
+    let clusterIdx = (u32(sliceF) * u32(clusterU.dims.y) + cellY) * u32(clusterU.dims.x) + cellX;
+    let nrm = normalize(in.normal);
+    for (var slot: u32 = 0u; slot < clusterCounts[clusterIdx]; slot += 1u) {
+      let li = clusterIndices[clusterOffsets[clusterIdx] + slot];
+      let l = clusterLights[li];
+      let toLight = l.position - in.worldPos;
+      let dist = length(toLight);
+      if (dist < l.radius && dist > 1e-6) {
+        let atten = pow(1.0 - dist / l.radius, 2.0);
+        rgb += base * l.color * (l.intensity * atten * max(dot(nrm, toLight / dist), 0.0));
+      }
+    }
+  }
   // their own baked tonemap (4 combined / 5 pbr / 7 merged already
   // apply it inline, so the flag is ignored there — otherwise
   // exposure (#436) would apply twice). Emissive stays additive
