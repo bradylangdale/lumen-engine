@@ -55,8 +55,14 @@ try {
   const page = await browser.newPage();
   const errors = collectPageErrors(page);
   const api = profile.startsWith('webgpu') ? 'webgpu' : 'webgl2';
-  await page.goto(`${server.base}/apps/web/sponza-demo.html?api=${api}`, {
-    waitUntil: 'domcontentloaded', timeout: 30000,
+  // #452: cluster=on + skipProof=1 — this check asserts only the cut,
+  // the re-cut, and canvas diffs. Loading the full demo also ran the
+  // ~12 __sponzaReport proof legs on the same SwiftShader main thread
+  // as the DAG proof, which is part of why this job ran 20-30m.
+  // skipProof still publishes __sponzaReport (skippedProof) and, with
+  // the cluster toggle on, still builds/applies the cut.
+  await page.goto(`${server.base}/apps/web/sponza-demo.html?api=${api}&cluster=on&skipProof=1`, {
+    waitUntil: 'domcontentloaded', timeout: 300000,
   });
   // CI (Chrome 159 / SwiftShader) cold-start exceeds 180s on this head
   // (f6f5442: report not published within 180000ms, same cold-start as
@@ -74,12 +80,11 @@ try {
   // whichever is still missing on timeout. Worst case is unchanged
   // (600s, not 300s+600s). No assertion changed. — Muse
   await page.waitForFunction(
-    () => window.__sponzaClusterCut != null && window.__sponzaReport != null,
+    () => window.__sponzaClusterCut != null,
     { timeout: 600000 },
   ).catch(async (e) => {
     const missing = await page.evaluate(() => [
       ...(window.__sponzaClusterCut == null ? ['__sponzaClusterCut'] : []),
-      ...(window.__sponzaReport == null ? ['__sponzaReport'] : []),
     ]).catch(() => ['unknown (page evaluate failed)']);
     throw new Error(
       `wait ${missing.join(' + ')}: ${e?.message ?? e}`);
@@ -88,6 +93,10 @@ try {
   record.report = await page.evaluate(() => window.__sponzaReport ?? null);
 
   const capture = async (name) => {
+    // #452: with skipProof there is no proof-leg settle before the
+    // first capture; wait for presented frames so the screenshot is
+    // the toggled state, not a stale canvas.
+    await waitForFrames(page, 3, 120000);
     const rect = await page.evaluate(() => {
       const r = document.querySelector('#scene').getBoundingClientRect();
       return { x: r.x, y: r.y, width: r.width, height: r.height };
@@ -149,6 +158,10 @@ try {
     before: hallDrawn,
     afterDoor: doorCut?.drawnTriangles ?? null,
     changed: doorCut?.drawnTriangles != null && doorCut.drawnTriangles !== hallDrawn,
+    // #452: re-cut must reuse the cached DAG (same groups identity
+    // in the demo) — record the flag the initial cut already
+    // publishes via record.cut, and gate on it below.
+    dagReused: doorCut?.dagReused ?? null,
   };
   await setToggle(false);
   const doorOff = await capture('door-off');
@@ -172,7 +185,7 @@ try {
   // triangles within the 2px error bound — shading diffs, not holes);
   // OFF control below 0.5% proves the diff is the cut, not animation;
   // the doorway re-cut must have changed the drawn count (#404).
-  record.ok = errors.length === 0 && record.cut?.meshes > 0 && record.recut?.changed === true &&
+  record.ok = errors.length === 0 && record.cut?.meshes > 0 && record.recut?.changed === true && record.recut?.dagReused === true &&
     views.default.onVsOff < 0.02 && views.door.onVsOff < 0.02 &&
     views.default.offControl < 0.005;
 } catch (e) {

@@ -1474,6 +1474,52 @@ describe("clusterToggleProof", () => {
     expect(proof.maxEmittedError).toBeGreaterThan(0);
   });
 
+  it("reuses the cached DAG on re-cut with identical inputs (#452)", async () => {
+    const { positions, indices } = gridMesh(6, 6);
+    const groups = [{ materialId: "flat", indices }];
+    const opts = {
+      cameraPosition: [0, 0, 10] as [number, number, number],
+      fovY,
+      viewportHeight: 480,
+      errorThresholdPx: 1e9,
+      maxTriangles: 4,
+      simplify: { targetRatio: 0.5 },
+    };
+    const first = await clusterToggleProof(
+      positions,
+      groups,
+      frustumFor(10),
+      opts,
+    );
+    expect(first.dagReused).toBe(false);
+    // Camera move: same arrays, different frustum/threshold — DAG is
+    // camera-independent, so the build must be reused and only the
+    // cut re-selected (drawn counts identical at the same camera).
+    const recut = await clusterToggleProof(
+      positions,
+      groups,
+      frustumFor(10),
+      opts,
+    );
+    expect(recut.dagReused).toBe(true);
+    expect(recut.on.webgl2.drawnTriangles).toBe(first.on.webgl2.drawnTriangles);
+    expect(recut.leafCount).toBe(first.leafCount);
+    // Different simplify options are a different DAG: no reuse.
+    const other = await clusterToggleProof(positions, groups, frustumFor(10), {
+      ...opts,
+      simplify: { targetRatio: 0.25 },
+    });
+    expect(other.dagReused).toBe(false);
+    // Fresh groups array (changed geometry contract): no reuse.
+    const fresh = await clusterToggleProof(
+      positions,
+      [{ materialId: "flat", indices }],
+      frustumFor(10),
+      opts,
+    );
+    expect(fresh.dagReused).toBe(false);
+  });
+
   it("zero threshold draws every leaf (no drop) and culls behind camera", async () => {
     const { positions, indices } = gridMesh(6, 6);
     const groups = [{ materialId: "flat", indices }];

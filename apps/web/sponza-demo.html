@@ -273,11 +273,14 @@ async function main() {
                   target0[2] + dist0 * Math.sin(polar0) * Math.sin(az0)];
     const vp0 = multiply(perspective(Math.PI / 3, canvas.width / canvas.height, 0.1, 200),
                          lookAt(eye0, target0, [0, 1, 0]));
-    const proof = await clusterToggleProof(positions, [...groupByMaterial.values()],
+    // One groups array identity for initial cut + re-cuts: the DAG
+    // cache (#452) keys on it, so camera moves only re-select the cut.
+    const groups = [...groupByMaterial.values()];
+    const proof = await clusterToggleProof(positions, groups,
       frustumFromMatrix(vp0),
       { cameraPosition: eye0, fovY: Math.PI / 3, viewportHeight: canvas.height, errorThresholdPx: 2, multiDraw: multiDrawAvailable });
     // Store scene inputs for camera-move re-cuts (#404 leg 2).
-    clusterSceneInputs = { positions, worldNormals, worldUvs, groups: [...groupByMaterial.values()], materialPrim };
+    clusterSceneInputs = { positions, worldNormals, worldUvs, groups, materialPrim };
     renderClusterCounters(proof, document.querySelector('#clusterToggle').checked);
     document.querySelector('#clusterToggle').addEventListener('change', (e) => {
       if (currentClusterProof) renderClusterCounters(currentClusterProof, e.target.checked);
@@ -293,19 +296,25 @@ async function main() {
     // calls equal the number of material lists, not 405. Exposed
     // as applyClusterCut so camera-move re-cuts rebuild the same
     // meshes from a new proof without re-scanning the scene.
+    // #452: interleaved world-space buffer + UVs built once and shared
+    // by every cut mesh (was: a full positions.length*9 allocation +
+    // copy per material list, twice per lane). Lanes only read
+    // geometry.data, so sharing the array changes no pixels.
+    const cutData = new Float32Array(positions.length * 9);
+    for (let v = 0; v < positions.length; v++) {
+      const o = v * 9;
+      cutData[o] = positions[v][0]; cutData[o + 1] = positions[v][1]; cutData[o + 2] = positions[v][2];
+      cutData[o + 3] = worldNormals[v][0]; cutData[o + 4] = worldNormals[v][1]; cutData[o + 5] = worldNormals[v][2];
+      cutData[o + 6] = 1; cutData[o + 7] = 1; cutData[o + 8] = 1;
+    }
+    const cutUvs = new Float32Array(worldUvs);
     applyClusterCut = async (cutProof) => {
     const cutMeshes = [];
     let cutDrawn = 0;
     for (const list of cutProof.onIndexLists) {
       const prim = materialPrim.get(list.materialId);
       if (!prim) continue;
-      const data = new Float32Array(positions.length * 9);
-      for (let v = 0; v < positions.length; v++) {
-        const o = v * 9;
-        data[o] = positions[v][0]; data[o + 1] = positions[v][1]; data[o + 2] = positions[v][2];
-        data[o + 3] = worldNormals[v][0]; data[o + 4] = worldNormals[v][1]; data[o + 5] = worldNormals[v][2];
-        data[o + 6] = 1; data[o + 7] = 1; data[o + 8] = 1;
-      }
+      const data = cutData;
       const material = { metalness: prim.material.metallicFactor, roughness: prim.material.roughnessFactor, textures: {} };
       const bc = prim.material.textures?.baseColor;
       if (bc) {
@@ -315,11 +324,11 @@ async function main() {
         const tex = await texCache.get(bc.index);
         if (tex) material.textures.baseColor = tex;
       }
-      cutMeshes.push({ geometry: { data, indices: new Uint32Array(list.indices), uvs: new Float32Array(worldUvs) }, material });
+      cutMeshes.push({ geometry: { data, indices: new Uint32Array(list.indices), uvs: cutUvs }, material });
       cutDrawn += list.indices.length / 3;
     }
     clusterCutMeshes = cutMeshes;
-    window.__sponzaClusterCut = { meshes: cutMeshes.length, drawnTriangles: cutDrawn, sourceTriangles: cutProof.sourceTriangles, onDrawn: cutProof.onDrawn };
+    window.__sponzaClusterCut = { meshes: cutMeshes.length, drawnTriangles: cutDrawn, sourceTriangles: cutProof.sourceTriangles, onDrawn: cutProof.onDrawn, dagReused: cutProof.dagReused };
     log(`CLUSTER_SUBMISSION: ${JSON.stringify(window.__sponzaClusterCut)}`);
     };
     await applyClusterCut(proof);

@@ -438,9 +438,44 @@ jobs:
 
   # #388: cluster-toggle proof — headless drawn-vs-source, both lanes,
   # on the staged asset (no browser; needs only the Sponza cache).
-  self-serve-cluster:
+  # #452: split of self-serve-cluster (was one 30m sequential job) — Node DAG proof only.
+  self-serve-cluster-proof:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: apps/web/sponza
+          key: sponza-derivative-v1
+          restore-keys: sponza-derivative-
+      # #452: proof is Node-only (scripts/sponza-cluster-check.mjs) — no
+      # Chrome/Vulkan/puppeteer setup; crack legs keep their browser setup.
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          node scripts/sponza-cluster-check.mjs --report sponza-cluster-check.json
+          cat sponza-cluster-check.json
+          node scripts/sponza-dag-cap-check.mjs --report sponza-dag-cap-check.json
+          cat sponza-dag-cap-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-serve-cluster-proof
+          path: |
+            sponza-cluster-check.json
+            sponza-dag-cap-check.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  # #452: split of self-serve-cluster — WebGL2 crack check only.
+  self-serve-cluster-crack-webgl2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -465,28 +500,96 @@ jobs:
           fi
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan1 mesa-vulkan-drivers
       - run: |
-          node scripts/sponza-cluster-check.mjs --report sponza-cluster-check.json
-          cat sponza-cluster-check.json
-          node scripts/sponza-dag-cap-check.mjs --report sponza-dag-cap-check.json
-          cat sponza-dag-cap-check.json
-          node scripts/sponza-dag-cap-crop-check.mjs --out sponza-dag-cap-crop-check.json --evidence sponza-dag-cap-crop-artifacts
-          cat sponza-dag-cap-crop-check.json
           node scripts/sponza-cluster-crack-check.mjs --out sponza-cluster-crack-check.json --evidence sponza-cluster-crack-artifacts
           cat sponza-cluster-crack-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-serve-cluster-crack-webgl2
+          path: |
+            sponza-cluster-crack-check.json
+            sponza-cluster-crack-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # #452: split of self-serve-cluster — dag-cap-crop (arch-wall edge
+  # pixel delta) only, parallel to the crack legs instead of
+  # sequential inside crack-webgl2.
+  self-serve-cluster-dag-cap-crop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: apps/web/sponza
+          key: sponza-derivative-v1
+          restore-keys: sponza-derivative-
+      - run: npm install --no-save --no-package-lock puppeteer-core pngjs
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          if command -v google-chrome-stable >/dev/null; then
+            google-chrome-stable --version
+          else
+            wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+            sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+            which google-chrome-stable && google-chrome-stable --version
+          fi
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan1 mesa-vulkan-drivers
+      - run: |
+          node scripts/sponza-dag-cap-crop-check.mjs --out sponza-dag-cap-crop-check.json --evidence sponza-dag-cap-crop-artifacts
+          cat sponza-dag-cap-crop-check.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: self-serve-cluster-dag-cap-crop
+          path: |
+            sponza-dag-cap-crop-check.json
+            sponza-dag-cap-crop-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # #452: split of self-serve-cluster — WebGPU (Vulkan) crack check only.
+  self-serve-cluster-crack-webgpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: apps/web/sponza
+          key: sponza-derivative-v1
+          restore-keys: sponza-derivative-
+      - run: npm install --no-save --no-package-lock puppeteer-core pngjs
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          if command -v google-chrome-stable >/dev/null; then
+            google-chrome-stable --version
+          else
+            wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+            sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+            which google-chrome-stable && google-chrome-stable --version
+          fi
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libvulkan1 mesa-vulkan-drivers
+      - run: |
           node scripts/sponza-cluster-crack-check.mjs --profile webgpu-vulkan --out sponza-cluster-crack-check-webgpu.json --evidence sponza-cluster-crack-artifacts-webgpu
           cat sponza-cluster-crack-check-webgpu.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: self-serve-cluster
+          name: self-serve-cluster-crack-webgpu
           path: |
-            sponza-cluster-check.json
-            sponza-dag-cap-check.json
-            sponza-dag-cap-crop-check.json
-            sponza-cluster-crack-check.json
             sponza-cluster-crack-check-webgpu.json
-            sponza-dag-cap-crop-artifacts/
-            sponza-cluster-crack-artifacts/
             sponza-cluster-crack-artifacts-webgpu/
           if-no-files-found: warn
           retention-days: 14

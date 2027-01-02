@@ -1886,6 +1886,78 @@ export interface ClusterToggleProof {
   offPageCounters: PageDrawCounters;
   /** Per-material drawable index lists for the on cut, indices into the caller's `positions`. */
   onIndexLists: CutIndexList[];
+  /**
+   * True when meshlets + DAG came from the identity cache (#452):
+   * the camera-independent build was reused and only cut selection
+   * re-ran. First call for a (positions, groups, options) triple
+   * reports false.
+   */
+  dagReused: boolean;
+}
+
+// #452: meshlets + simplified DAG are camera-independent, but
+// `clusterToggleProof` rebuilt both on every call — in CI that was
+// the initial cut + doorway re-cut per browser lane (plus the Node
+// check), each a full meshoptimizer simplify of the staged asset,
+// and the main reason self-serve-cluster ran 20-30m. Cache by input
+// identity: callers that re-cut (demo camera moves) pass the same
+// `positions`/`groups` arrays, so only `selectCut` re-runs. Inputs
+// are treated as immutable once proofed — mutating them in place
+// and re-proofing with the same arrays returns the cached DAG;
+// pass fresh arrays for changed geometry. WeakMaps so cached DAGs
+// die with their inputs.
+const dagCache = new WeakMap<
+  object,
+  WeakMap<
+    object,
+    Map<string, Promise<{ meshlets: Meshlet[]; nodes: DagNode[] }>>
+  >
+>();
+
+function cachedDag(
+  positions: readonly Vec3[],
+  groups: readonly TriangleGroup[],
+  maxTriangles: number | undefined,
+  simplify: SimplifyOptions,
+): {
+  dag: Promise<{ meshlets: Meshlet[]; nodes: DagNode[] }>;
+  reused: boolean;
+} {
+  let byGroups = dagCache.get(positions);
+  if (!byGroups) {
+    byGroups = new WeakMap();
+    dagCache.set(positions, byGroups);
+  }
+  let byOptions = byGroups.get(groups);
+  if (!byOptions) {
+    byOptions = new Map();
+    byGroups.set(groups, byOptions);
+  }
+  const key = JSON.stringify({ maxTriangles: maxTriangles ?? null, simplify });
+  const hit = byOptions.get(key);
+  if (hit) return { dag: hit, reused: true };
+  const dag = (async () => {
+    const meshlets = partitionMeshlets(
+      positions,
+      groups,
+      maxTriangles === undefined ? {} : { maxTriangles },
+    );
+    if (meshlets.length === 0)
+      throw new Error("clusterToggleProof: need at least one meshlet");
+    const nodes = await buildDagSimplified(
+      positions,
+      groups,
+      meshlets,
+      simplify,
+    );
+    return { meshlets, nodes };
+  })();
+  // A failed build must not poison the cache for a retry.
+  dag.catch(() => {
+    if (byOptions.get(key) === dag) byOptions.delete(key);
+  });
+  byOptions.set(key, dag);
+  return { dag, reused: false };
 }
 
 /**
@@ -1908,27 +1980,19 @@ export async function clusterToggleProof(
     maxMeshletsPerPage?: number;
   },
 ): Promise<ClusterToggleProof> {
-  const meshlets = partitionMeshlets(
-    positions,
-    groups,
-    options.maxTriangles === undefined
-      ? {}
-      : { maxTriangles: options.maxTriangles },
-  );
-  if (meshlets.length === 0)
-    throw new Error("clusterToggleProof: need at least one meshlet");
   // Default to a bounded simplify: unconstrained (targetError 0) returns
   // the full index range with error 0 for large merged ranges, so every
   // cut node stays a per-material root at error 0 and drawn stays at
   // source. A 0.25 world-unit bound gives real simplified ranges on the
   // staged Sponza (drawn 240,610 vs source 459,697, max emitted error
   // 0.12 px at the check camera) while staying well under the 2 px gate.
-  const nodes = await buildDagSimplified(
+  const { dag, reused: dagReused } = cachedDag(
     positions,
     groups,
-    meshlets,
+    options.maxTriangles,
     options.simplify ?? { targetRatio: 0.5, targetError: 0.25 },
   );
+  const { meshlets, nodes } = await dag;
   const leafNodes = nodes.filter((n) => n.children.length === 0);
   const offPlan = planDrawBatches(nodes, leafNodes, meshlets);
   const cut = selectCut(nodes, frustum, options);
@@ -1965,6 +2029,7 @@ export async function clusterToggleProof(
       options.maxMeshletsPerPage,
     ),
     onIndexLists: cutIndexLists(nodes, cut, meshlets, groups),
+    dagReused,
   };
 }
 
