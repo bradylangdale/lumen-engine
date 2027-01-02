@@ -42,10 +42,13 @@
  * visibility horizon, env miss = horizon) with a squared
  * Chebyshev weight per trilinear corner, renormalized, in
  * `sampleGIProbeGrid`, both shader mirrors, and folded into the
- * capture hit-corner weights so relight pays nothing per frame;
- * CPU relight on both lanes (no
- * lane fork) — Tier 2 compute GI remains the post-v1 path
- * (ADR-003). This is ADR-003 Tier 1 "dynamic probes", CPU edition.
+ * capture hit-corner weights so relight pays nothing per frame.
+ * Relight runs on CPU (`update`, both lanes) or, on WebGPU, as a
+ * compute dispatch over the packed capture (#413,
+ * `gpuRelightState` -> submission `gi.gpuRelight`): same cached
+ * hits, same shadow rays, same SH projection, written into the
+ * probe texture the fragment shader samples. WebGL2 keeps the
+ * CPU relight as its labelled tier fallback.
  *
  * Self-contained (no imports) so scripts/build-engine-web.mjs can
  * transpile it verbatim into apps/web/engine.js alongside
@@ -220,6 +223,51 @@ export interface DynamicGIStats {
   version: number;
 }
 
+/**
+ * Packed capture for GPU-compute relight (#413): the cached hits,
+ * SH projection weights, miss radiance, capture boxes and probe
+ * fill mapping as flat vec4-major Float32Arrays the WebGPU lane
+ * uploads once per `version` (capture / sky / emissive change).
+ * Per frame only lights/sun/blend change (see GIRelightState), so
+ * the GPU tier pays no CPU relight loop and no probe-texture
+ * re-upload. Layout (all vec4s):
+ *  hits: 7 vec4/hit — [pos, normalDir], [albedo/pi, boxIndex],
+ *    [emissive, 0], [corner0..3], [corner4..7],
+ *    [cornerW0..3], [cornerW4..7]; boxIndex < 0 = env miss.
+ *  basisW: 3 vec4/sample — SH weights k0..2, k3..5, k6..8 (+pad).
+ *  missRad: 1 vec4/sample. boxes: 2 vec4/box — [min,0], [max,0].
+ *  probeInfo: 2 vec4/probe — [inside, fillCount, fill0, fill1],
+ *    [fill2..5].
+ */
+export interface GIRelightCapture {
+  /** Bumped when capture/sky/emissive changes; re-upload then. */
+  version: number;
+  probeCount: number;
+  samples: number;
+  boxCount: number;
+  hits: Float32Array;
+  basisW: Float32Array;
+  missRad: Float32Array;
+  boxes: Float32Array;
+  probeInfo: Float32Array;
+}
+
+/** Per-frame GPU relight inputs (#413): packed capture + the
+ *  dynamic terms. `lights` is 2 vec4/light — [position, 0],
+ *  [colour x intensity, 0]; `sun` is [direction, hasSun],
+ *  [colour x intensity, 0]. `blend` is the hysteresis keep factor
+ *  for this frame (all probes dispatch every frame on GPU, so no
+ *  amortization scaling). `enabled: false` is the negative-control
+ *  switch: the renderer skips dispatch and the grid goes stale. */
+export interface GIRelightState {
+  capture: GIRelightCapture;
+  lights: Float32Array;
+  lightCount: number;
+  sun: Float32Array;
+  blend: number;
+  enabled?: boolean;
+}
+
 /** A relightable probe grid: capture once, relight per frame. */
 export interface DynamicGIProbeGrid {
   /** Live grid; pass to submission `gi` (with intensity added).
@@ -253,6 +301,16 @@ export interface DynamicGIProbeGrid {
    *  with hysteresis. `dtSeconds` scales hysteresis to the frame
    *  rate (default 1/60). Returns stats. */
   update(dtSeconds?: number): DynamicGIStats;
+  /** GPU-compute relight inputs (#413) for the WebGPU lane: call
+   *  instead of `update` per frame after setLights/setSun/
+   *  setEmissive/setSky, pass the result as submission
+   *  `gi.gpuRelight`. The renderer dispatches one compute thread
+   *  per probe over the packed capture and writes the SH2 texture
+   *  the fragment shader samples; CPU coefficients go stale while
+   *  GPU relight runs (switching back to `update` re-converges via
+   *  hysteresis). WebGL2 ignores it — CPU `update` is the labelled
+   *  fallback there. */
+  gpuRelightState(dtSeconds?: number): GIRelightState;
   /** Re-raycast the capture against new/moved boxes, then re-solve
    *  synchronously. This is how a moved object starts contributing
    *  to GI; cost is `stats.captureMs` + solve, so call it on
@@ -509,6 +567,10 @@ export function createGIProbeGrid(input: GIProbeGridInput): DynamicGIProbeGrid {
   const sunFlat = new Float32Array(6);
   let hasSun = false;
   let cursor = 0; // round-robin start for probesPerFrame < all
+  // #413: bumped whenever packed GPU capture data changes.
+  let captureVersion = 0;
+  let packedCapture: GIRelightCapture | null = null;
+  let lastGpuCaptureVersion = -1;
 
   function capture(boxes: GIBox[]): void {
     const t0 = giNow();
@@ -807,6 +869,7 @@ export function createGIProbeGrid(input: GIProbeGridInput): DynamicGIProbeGrid {
       boxFlat.byteLength +
       basisW.byteLength +
       dirs.byteLength;
+    captureVersion++;
   }
 
   function refreshProbeIrradiance(useIndirect: boolean): void {
@@ -1207,6 +1270,7 @@ export function createGIProbeGrid(input: GIProbeGridInput): DynamicGIProbeGrid {
 
   function setSky(sky: GISkyRadiance | undefined): void {
     recomputeMissRadiance(sky);
+    captureVersion++;
   }
 
   function setEmissive(
@@ -1228,6 +1292,68 @@ export function createGIProbeGrid(input: GIProbeGridInput): DynamicGIProbeGrid {
       hitEmissive[hit * 3 + 1] = e[1];
       hitEmissive[hit * 3 + 2] = e[2];
     }
+    captureVersion++;
+  }
+
+  /** Pack the capture cache for GPU upload (#413); cached until
+   *  captureVersion moves. Packing is O(hits) once per capture,
+   *  never per frame. */
+  function packRelightCapture(): GIRelightCapture {
+    if (packedCapture && packedCapture.version === captureVersion)
+      return packedCapture;
+    const hits = new Float32Array(hitCount * 28);
+    for (let hit = 0; hit < hitCount; hit++) {
+      const o = hit * 28;
+      hits[o] = hitPos[hit * 3]!;
+      hits[o + 1] = hitPos[hit * 3 + 1]!;
+      hits[o + 2] = hitPos[hit * 3 + 2]!;
+      hits[o + 3] = hitNormalDir[hit]!;
+      hits[o + 4] = hitAlbedoOverPi[hit * 3]!;
+      hits[o + 5] = hitAlbedoOverPi[hit * 3 + 1]!;
+      hits[o + 6] = hitAlbedoOverPi[hit * 3 + 2]!;
+      hits[o + 7] = hitBox[hit]!;
+      hits[o + 8] = hitEmissive[hit * 3]!;
+      hits[o + 9] = hitEmissive[hit * 3 + 1]!;
+      hits[o + 10] = hitEmissive[hit * 3 + 2]!;
+      for (let c = 0; c < 8; c++) {
+        hits[o + 12 + c] = hitCorners[hit * 8 + c]!;
+        hits[o + 20 + c] = hitCornerW[hit * 8 + c]!;
+      }
+    }
+    const basis = new Float32Array(samples * 12);
+    for (let s = 0; s < samples; s++)
+      for (let k = 0; k < 9; k++)
+        basis[s * 12 + Math.floor(k / 3) * 4 + (k % 3)] = basisW[s * 9 + k]!;
+    const miss = new Float32Array(samples * 4);
+    for (let s = 0; s < samples; s++) {
+      miss[s * 4] = missRad[s * 3]!;
+      miss[s * 4 + 1] = missRad[s * 3 + 1]!;
+      miss[s * 4 + 2] = missRad[s * 3 + 2]!;
+    }
+    const boxes = new Float32Array(boxCount * 8);
+    for (let b = 0; b < boxCount; b++) {
+      boxes.set(boxFlat.subarray(b * 6, b * 6 + 3), b * 8);
+      boxes.set(boxFlat.subarray(b * 6 + 3, b * 6 + 6), b * 8 + 4);
+    }
+    const probeInfo = new Float32Array(probeCount * 8);
+    for (let probe = 0; probe < probeCount; probe++) {
+      probeInfo[probe * 8] = inside[probe]!;
+      probeInfo[probe * 8 + 1] = fillCount[probe]!;
+      for (let j = 0; j < 6; j++)
+        probeInfo[probe * 8 + 2 + j] = fillNeighbours[probe * 6 + j]!;
+    }
+    packedCapture = {
+      version: captureVersion,
+      probeCount,
+      samples,
+      boxCount,
+      hits,
+      basisW: basis,
+      missRad: miss,
+      boxes,
+      probeInfo,
+    };
+    return packedCapture;
   }
 
   capture(input.boxes);
@@ -1256,6 +1382,39 @@ export function createGIProbeGrid(input: GIProbeGridInput): DynamicGIProbeGrid {
       stats.probesUpdated = probesPerFrame;
       stats.updateMs = giNow() - t0;
       return stats;
+    },
+    gpuRelightState(dtSeconds?: number): GIRelightState {
+      const frames = Math.min(8, Math.max(0.05, (dtSeconds ?? 1 / 60) * 60));
+      const lights = new Float32Array(Math.max(1, lightCount) * 8);
+      for (let l = 0; l < lightCount; l++) {
+        lights.set(lightFlat.subarray(l * 6, l * 6 + 3), l * 8);
+        lights.set(lightFlat.subarray(l * 6 + 3, l * 6 + 6), l * 8 + 4);
+      }
+      const sun = new Float32Array(8);
+      if (hasSun) {
+        sun.set(sunFlat.subarray(0, 3), 0);
+        sun[3] = 1;
+        sun.set(sunFlat.subarray(3, 6), 4);
+      }
+      stats.probesUpdated = probeCount;
+      stats.updateMs = 0; // no CPU relight on the GPU tier
+      const capture = packRelightCapture();
+      const blend =
+        captureVersion !== lastGpuCaptureVersion ? 0 : hysteresis ** frames;
+      lastGpuCaptureVersion = captureVersion;
+      return {
+        capture,
+        lights,
+        lightCount,
+        sun,
+        // All probes dispatch every frame: plain hysteresis, no
+        // amortization scaling (CPU round-robin converges slower
+        // per wall-clock frame; steady state identical). A capture
+        // change (sky/emissive/refresh) solves fresh (blend 0) so
+        // a moving emissive re-lights in one dispatch, not ~6
+        // hysteresis frames.
+        blend,
+      };
     },
     refreshCapture(boxes: GIBox[]): DynamicGIStats {
       if (boxes.length === 0)

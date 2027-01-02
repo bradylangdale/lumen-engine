@@ -330,6 +330,38 @@ export interface SubmissionGI {
   /** Coefficient version: bump after mutating `coefficients` in
    *  place so the renderer re-uploads the data texture. */
   version?: number;
+  /**
+   * GPU-compute relight (#413, WebGPU only): when set, the lane
+   * dispatches one compute thread per probe over the packed
+   * capture each frame and writes the SH2 probe texture directly
+   * (ping-pong) — no CPU relight, no texture re-upload. Shape is
+   * gi.ts `GIRelightState` (structural, so this module stays
+   * import-free of gi.ts); build it with
+   * `DynamicGIProbeGrid.gpuRelightState(dt)`. WebGL2 ignores it:
+   * CPU `update()` + version re-upload is that lane's labelled
+   * fallback. `enabled: false` skips dispatch (negative control).
+   */
+  gpuRelight?: SubmissionGIRelight;
+}
+
+/** Packed-capture GPU relight inputs (#413); see gi.ts. */
+export interface SubmissionGIRelight {
+  capture: {
+    version: number;
+    probeCount: number;
+    samples: number;
+    boxCount: number;
+    hits: Float32Array;
+    basisW: Float32Array;
+    missRad: Float32Array;
+    boxes: Float32Array;
+    probeInfo: Float32Array;
+  };
+  lights: Float32Array;
+  lightCount: number;
+  sun: Float32Array;
+  blend: number;
+  enabled?: boolean;
 }
 
 /** PBR scene lighting: point-light cluster, env, fill directional. */

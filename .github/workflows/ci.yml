@@ -761,6 +761,26 @@ jobs:
       # camera-turn fade); shots land in evidence/ (not committed).
       - run: node scripts/ssgi-cornell-check.mjs --out ssgi-cornell-check.json
 
+  gi-gpu-relight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # #413: GPU compute relight proof — createComputePipeline +
+    # dispatchWorkgroups relighting Cornell probes (teleport flip,
+    # CPU parity, negative control dispatch-off). Same puppeteer-core
+    # + Chrome driver as ssgi; script self-serves the repo.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock puppeteer-core
+      - run: |
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -O /tmp/google-chrome-stable_current_amd64.deb
+          sudo dpkg -i /tmp/google-chrome-stable_current_amd64.deb || sudo apt-get install -y -qq -f
+          which google-chrome-stable && google-chrome-stable --version
+      - run: node scripts/gi-gpu-relight-check.mjs --out gi-gpu-relight-check.json
+      - run: cat gi-gpu-relight-check.json
+
   docs:
     runs-on: ubuntu-latest
     steps:

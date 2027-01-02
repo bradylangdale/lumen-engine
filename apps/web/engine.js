@@ -3537,6 +3537,181 @@ fn lum(rgb: vec3f) -> f32 { return 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rg
   let ign = fract(52.9829189 * fract(dot(position.xy,
     vec2f(0.06711056, 0.00583715))));
   return vec4f(centerColor * (sum / max(wsum, 1e-6)) + (ign - 0.5) / 255.0, 1.0); }`;
+/**
+ * GI relight compute (#413): one thread per probe over the packed
+ * capture (gi.ts GIRelightCapture), mirroring the CPU relight in
+ * gi.ts exactly — cached-hit direct (shadow-ray occluded point
+ * lights + sun), previous-grid indirect feedback through the
+ * visibility-folded trilinear corners, SH2 projection with the
+ * precomputed basis weights, hysteresis blend against the previous
+ * texture. Reads prevTex (textureLoad), writes nextTex (storage);
+ * alpha (visibility moments) is carried through unchanged.
+ * Inside-geometry probes average their valid neighbours' previous
+ * coefficients (CPU averages the fresh ones; one frame of lag at
+ * hysteresis rates, steady state identical).
+ */
+export const GI_RELIGHT_WGSL = /* wgsl */ `
+struct RelightUniforms {
+  probeCount: u32, samples: u32, boxCount: u32, lightCount: u32,
+  blend: f32, pad0: f32, pad1: f32, pad2: f32,
+  sunDir: vec4f, sunColor: vec4f,
+}
+@group(0) @binding(0) var<uniform> u: RelightUniforms;
+@group(0) @binding(1) var<storage, read> hits: array<vec4f>;
+@group(0) @binding(2) var<storage, read> basisW: array<vec4f>;
+@group(0) @binding(3) var<storage, read> missRad: array<vec4f>;
+@group(0) @binding(4) var<storage, read> boxes: array<vec4f>;
+@group(0) @binding(5) var<storage, read> probeInfo: array<vec4f>;
+@group(0) @binding(6) var<storage, read> lights: array<vec4f>;
+@group(0) @binding(7) var prevTex: texture_2d<f32>;
+@group(0) @binding(8) var nextTex: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(9) var<storage, read_write> probeIrr: array<vec4f>;
+
+fn axisNormal(ndir: i32) -> vec3f {
+  let axis = ndir / 2;
+  let sign = select(-1.0, 1.0, (ndir % 2) == 1);
+  var n = vec3f(0.0);
+  if (axis == 0) { n.x = sign; } else if (axis == 1) { n.y = sign; }
+  else { n.z = sign; }
+  return n;
+}
+fn shBasis(n: vec3f) -> array<f32, 9> {
+  return array<f32, 9>(0.28209479, 0.48860252*n.y, 0.48860252*n.z,
+    0.48860252*n.x, 1.158825*(n.x*n.x - n.y*n.y), 2.31765*n.x*n.y,
+    2.31765*n.z*n.x, 2.31765*n.y*n.z, 0.15769568*(3.0*n.z*n.z - 1.0));
+}
+fn occluded(o: vec3f, invL: vec3f, maxT: f32, ownBox: i32) -> bool {
+  for (var b = 0u; b < u.boxCount; b = b + 1u) {
+    if (i32(b) == ownBox) { continue; }
+    let mn = boxes[b * 2u].xyz;
+    let mx = boxes[b * 2u + 1u].xyz;
+    let t1 = (mn - o) * invL;
+    let t2 = (mx - o) * invL;
+    let tMin = max(max(min(t1.x, t2.x), min(t1.y, t2.y)), min(t1.z, t2.z));
+    let tMax = min(min(max(t1.x, t2.x), max(t1.y, t2.y)), max(t1.z, t2.z));
+    if (tMin > 0.000001 && tMin <= tMax && tMin < maxT) { return true; }
+  }
+  return false;
+}
+fn invComp(v: f32) -> f32 { return select(1.0 / v, 1e9, v == 0.0); }
+
+// Pass 1: per-probe irradiance for the 6 axis normals from the
+// previous coefficients (mirrors CPU refreshProbeIrradiance), so
+// pass 2's indirect term is 8 buffer reads per hit, not 72
+// texture loads.
+@compute @workgroup_size(64)
+fn probeIrradiance(@builtin(global_invocation_id) gid: vec3u) {
+  let probe = gid.x;
+  if (probe >= u.probeCount) { return; }
+  for (var dir = 0; dir < 6; dir = dir + 1) {
+    let basis = shBasis(axisNormal(dir));
+    var irr = vec3f(0.0);
+    for (var k = 0; k < 9; k = k + 1) {
+      irr += basis[k]
+        * textureLoad(prevTex, vec2i(k, i32(probe)), 0).rgb;
+    }
+    probeIrr[probe * 6u + u32(dir)] = vec4f(irr, 0.0);
+  }
+}
+
+@compute @workgroup_size(64)
+fn relight(@builtin(global_invocation_id) gid: vec3u) {
+  let probe = gid.x;
+  if (probe >= u.probeCount) { return; }
+  let info0 = probeInfo[probe * 2u];
+  let info1 = probeInfo[probe * 2u + 1u];
+  var acc = array<vec3f, 9>(vec3f(0.0), vec3f(0.0), vec3f(0.0),
+    vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0),
+    vec3f(0.0));
+  if (info0.x > 0.5) {
+    // Inside geometry: neighbour fill from previous coefficients.
+    let fillCount = i32(info0.y);
+    if (fillCount > 0) {
+      let neighbours = array<i32, 6>(i32(info0.z), i32(info0.w),
+        i32(info1.x), i32(info1.y), i32(info1.z), i32(info1.w));
+      for (var j = 0; j < fillCount; j = j + 1) {
+        for (var k = 0; k < 9; k = k + 1) {
+          acc[k] += textureLoad(prevTex,
+            vec2i(k, neighbours[j]), 0).rgb / f32(fillCount);
+        }
+      }
+    }
+  } else {
+    for (var s = 0u; s < u.samples; s = s + 1u) {
+      let hit = (probe * u.samples + s) * 7u;
+      let posNdir = hits[hit];
+      let albedoBox = hits[hit + 1u];
+      var rad = vec3f(0.0);
+      if (albedoBox.w < -0.5) {
+        rad = missRad[s].xyz;
+        if (all(rad == vec3f(0.0))) { continue; }
+      } else {
+        let hp = posNdir.xyz;
+        let n = axisNormal(i32(posNdir.w));
+        var direct = vec3f(0.0);
+        for (var l = 0u; l < u.lightCount; l = l + 1u) {
+          let toLight = lights[l * 2u].xyz - hp;
+          let dist2 = dot(toLight, toLight);
+          if (dist2 < 1e-12) { continue; }
+          let dist = sqrt(dist2);
+          let ld = toLight / dist;
+          let ndl = dot(n, ld);
+          if (ndl <= 0.0) { continue; }
+          let invL = vec3f(invComp(ld.x), invComp(ld.y), invComp(ld.z));
+          if (occluded(hp + n * 0.0001, invL, dist - 0.0001,
+              i32(albedoBox.w))) { continue; }
+          direct += lights[l * 2u + 1u].xyz * (ndl / (1.0 + 0.12 * dist2));
+        }
+        if (u.sunDir.w > 0.5) {
+          let sd = u.sunDir.xyz;
+          let sundl = dot(n, sd);
+          if (sundl > 0.0) {
+            let invL = vec3f(invComp(sd.x), invComp(sd.y), invComp(sd.z));
+            if (!occluded(hp + n * 0.0001, invL, 1e30,
+                i32(albedoBox.w))) {
+              direct += u.sunColor.xyz * sundl;
+            }
+          }
+        }
+        // Indirect: previous grid at the hit point, axis-normal
+        // irradiance per visibility-folded trilinear corner.
+        var indirect = vec3f(0.0);
+        let corners0 = hits[hit + 3u];
+        let corners1 = hits[hit + 4u];
+        let weights0 = hits[hit + 5u];
+        let weights1 = hits[hit + 6u];
+        let cornerIdx = array<i32, 8>(i32(corners0.x), i32(corners0.y),
+          i32(corners0.z), i32(corners0.w), i32(corners1.x),
+          i32(corners1.y), i32(corners1.z), i32(corners1.w));
+        let cornerW = array<f32, 8>(weights0.x, weights0.y, weights0.z,
+          weights0.w, weights1.x, weights1.y, weights1.z, weights1.w);
+        for (var c = 0; c < 8; c = c + 1) {
+          let w = cornerW[c];
+          if (w == 0.0) { continue; }
+          indirect += w * probeIrr[
+            u32(cornerIdx[c]) * 6u + u32(posNdir.w)].xyz;
+        }
+        indirect = max(indirect, vec3f(0.0));
+        rad = albedoBox.xyz * (direct + indirect) + hits[hit + 2u].xyz;
+      }
+      let bw0 = basisW[s * 3u];
+      let bw1 = basisW[s * 3u + 1u];
+      let bw2 = basisW[s * 3u + 2u];
+      let weights = array<f32, 9>(bw0.x, bw0.y, bw0.z, bw1.x, bw1.y,
+        bw1.z, bw2.x, bw2.y, bw2.z);
+      for (var k = 0; k < 9; k = k + 1) { acc[k] += rad * weights[k]; }
+    }
+  }
+  let keep = select(0.0, u.blend, info0.x < 0.5);
+  for (var k = 0; k < 9; k = k + 1) {
+    let prev = textureLoad(prevTex, vec2i(k, i32(probe)), 0);
+    let fresh = acc[k];
+    let value = keep * prev.rgb + (1.0 - keep) * fresh;
+    textureStore(nextTex, vec2i(k, i32(probe)),
+      vec4f(value, prev.a));
+  }
+}
+`;
 /** WebGL2 lane vertex shader (GLSL). */
 export const GLSL_VERT = `#version 300 es
 layout(location=0) in vec3 position;
@@ -5267,6 +5442,16 @@ export class WebGPURenderer {
     dummyEnv;
     giTextures = new WeakMap();
     giVersions = new WeakMap();
+    // #413 GPU relight: per-gi-object ping-pong SH2 textures +
+    // packed-capture storage buffers; pipeline/layout shared.
+    giRelightStates = new WeakMap();
+    // #413: CPU-side dispatch-submission cost (ms, EMA) of the two
+    // compute passes only — set up / bind-group creation excluded.
+    // GPU execution is not timestamped; this is the submit budget.
+    giRelightDispatchMs = 0;
+    giRelightPipeline;
+    giIrradiancePipeline;
+    giRelightLayout;
     dummyGi;
     sdfTextures = new WeakMap();
     sdfVersions = new WeakMap();
@@ -5888,6 +6073,195 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
         this.giVersions.set(gi, gi.version ?? 0);
         return tex;
     }
+    /**
+     * GPU-compute GI relight (#413): dispatch one compute thread per
+     * probe over the packed capture into the ping-pong SH2 texture
+     * the fragment shader samples. Capture buffers upload once per
+     * capture version; per frame only the uniform + lights buffers
+     * are written (no CPU relight, no probe-texture re-upload).
+     * Returns the texture holding this frame's coefficients and its
+     * ping-pong parity (bind-group pool key). `enabled: false`
+     * skips dispatch — coefficients go stale (negative control).
+     */
+    dispatchGIRelight(encoder, gi) {
+        const relight = gi.gpuRelight;
+        const cap = relight.capture;
+        let state = this.giRelightStates.get(gi);
+        const uploadCoefficients = (tex) => {
+            const data = new Float32Array(9 * cap.probeCount * 4);
+            for (let probe = 0; probe < cap.probeCount; probe++)
+                for (let k = 0; k < 9; k++) {
+                    const dst = (probe * 9 + k) * 4;
+                    data[dst] = gi.coefficients[probe * 27 + k * 3] ?? 0;
+                    data[dst + 1] = gi.coefficients[probe * 27 + k * 3 + 1] ?? 0;
+                    data[dst + 2] = gi.coefficients[probe * 27 + k * 3 + 2] ?? 0;
+                    data[dst + 3] = gi.visibility?.[probe * 9 + k] ?? -1;
+                }
+            this.device.queue.writeTexture({ texture: tex }, data, { bytesPerRow: 9 * 16, rowsPerImage: cap.probeCount }, [9, cap.probeCount, 1]);
+        };
+        if (!state ||
+            state.captureVersion !== cap.version ||
+            state.probeCount !== cap.probeCount) {
+            const storage = (data) => {
+                const buf = this.device.createBuffer({
+                    size: Math.max(16, data.byteLength),
+                    usage: 0x80 | 0x08, // STORAGE | COPY_DST
+                });
+                this.device.queue.writeBuffer(buf, 0, data);
+                return buf;
+            };
+            const mkTex = () => this.device.createTexture({
+                size: [9, cap.probeCount],
+                format: "rgba32float",
+                // TEXTURE_BINDING | STORAGE_BINDING | COPY_DST
+                usage: 0x04 | 0x08 | 0x02,
+            });
+            state = {
+                captureVersion: cap.version,
+                probeCount: cap.probeCount,
+                cpuVersion: gi.version ?? 0,
+                tex: [mkTex(), mkTex()],
+                current: 0,
+                hits: storage(cap.hits),
+                basisW: storage(cap.basisW),
+                missRad: storage(cap.missRad),
+                boxes: storage(cap.boxes),
+                probeInfo: storage(cap.probeInfo),
+                lights: null,
+                lightsCapacity: 0,
+                uniform: this.device.createBuffer({
+                    size: 64,
+                    usage: 0x40 | 0x08, // UNIFORM | COPY_DST
+                }),
+                bindGroups: [null, null],
+                probeIrr: this.device.createBuffer({
+                    size: cap.probeCount * 6 * 16,
+                    usage: 0x80 | 0x08, // STORAGE | COPY_DST
+                }),
+            };
+            uploadCoefficients(state.tex[0]);
+            uploadCoefficients(state.tex[1]);
+            this.giRelightStates.set(gi, state);
+        }
+        else if ((gi.version ?? 0) !== state.cpuVersion) {
+            // CPU relight ran since the last dispatch (toggle back to
+            // GPU): reseed both ping-pong textures from the fresh CPU
+            // coefficients instead of resuming from stale GPU state.
+            state.cpuVersion = gi.version ?? 0;
+            uploadCoefficients(state.tex[0]);
+            uploadCoefficients(state.tex[1]);
+        }
+        if (relight.enabled === false)
+            return { tex: state.tex[state.current], parity: state.current };
+        if (!this.giRelightPipeline) {
+            this.giRelightLayout = this.device.createBindGroupLayout({
+                entries: [
+                    { binding: 0, visibility: 0x4, buffer: { type: "uniform" } },
+                    ...[1, 2, 3, 4, 5, 6].map((binding) => ({
+                        binding,
+                        visibility: 0x4, // COMPUTE
+                        buffer: { type: "read-only-storage" },
+                    })),
+                    {
+                        binding: 7,
+                        visibility: 0x4,
+                        texture: { sampleType: "unfilterable-float", viewDimension: "2d" },
+                    },
+                    {
+                        binding: 8,
+                        visibility: 0x4,
+                        storageTexture: {
+                            access: "write-only",
+                            format: "rgba32float",
+                            viewDimension: "2d",
+                        },
+                    },
+                    {
+                        binding: 9,
+                        visibility: 0x4,
+                        buffer: { type: "storage" },
+                    },
+                ],
+            });
+            this.giRelightPipeline = this.device.createComputePipeline({
+                layout: this.device.createPipelineLayout({
+                    bindGroupLayouts: [this.giRelightLayout],
+                }),
+                compute: {
+                    module: this.device.createShaderModule({
+                        code: GI_RELIGHT_WGSL,
+                    }),
+                    entryPoint: "relight",
+                },
+            });
+            this.giIrradiancePipeline = this.device.createComputePipeline({
+                layout: this.device.createPipelineLayout({
+                    bindGroupLayouts: [this.giRelightLayout],
+                }),
+                compute: {
+                    module: this.device.createShaderModule({
+                        code: GI_RELIGHT_WGSL,
+                    }),
+                    entryPoint: "probeIrradiance",
+                },
+            });
+        }
+        if (state.lightsCapacity < relight.lights.byteLength) {
+            state.lightsCapacity = Math.max(32, relight.lights.byteLength);
+            state.lights = this.device.createBuffer({
+                size: state.lightsCapacity,
+                usage: 0x80 | 0x08,
+            });
+            state.bindGroups = [null, null];
+        }
+        this.device.queue.writeBuffer(state.lights, 0, relight.lights);
+        const uniform = new ArrayBuffer(64);
+        const u32 = new Uint32Array(uniform);
+        const f32 = new Float32Array(uniform);
+        u32[0] = cap.probeCount;
+        u32[1] = cap.samples;
+        u32[2] = cap.boxCount;
+        u32[3] = relight.lightCount;
+        f32[4] = relight.blend;
+        f32.set(relight.sun.subarray(0, 8), 8);
+        this.device.queue.writeBuffer(state.uniform, 0, uniform);
+        const prev = state.current;
+        const next = 1 - prev;
+        if (!state.bindGroups[prev]) {
+            state.bindGroups[prev] = this.device.createBindGroup({
+                layout: this.giRelightLayout,
+                entries: [
+                    { binding: 0, resource: { buffer: state.uniform } },
+                    { binding: 1, resource: { buffer: state.hits } },
+                    { binding: 2, resource: { buffer: state.basisW } },
+                    { binding: 3, resource: { buffer: state.missRad } },
+                    { binding: 4, resource: { buffer: state.boxes } },
+                    { binding: 5, resource: { buffer: state.probeInfo } },
+                    { binding: 6, resource: { buffer: state.lights } },
+                    { binding: 7, resource: state.tex[prev].createView() },
+                    { binding: 8, resource: state.tex[next].createView() },
+                    { binding: 9, resource: { buffer: state.probeIrr } },
+                ],
+            });
+        }
+        const workgroups = Math.ceil(cap.probeCount / 64);
+        const dispatchStart = performance.now();
+        const irrPass = encoder.beginComputePass();
+        irrPass.setPipeline(this.giIrradiancePipeline);
+        irrPass.setBindGroup(0, state.bindGroups[prev]);
+        irrPass.dispatchWorkgroups(workgroups);
+        irrPass.end();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(this.giRelightPipeline);
+        pass.setBindGroup(0, state.bindGroups[prev]);
+        pass.dispatchWorkgroups(workgroups);
+        pass.end();
+        this.giRelightDispatchMs =
+            this.giRelightDispatchMs * 0.9 +
+                (performance.now() - dispatchStart) * 0.1;
+        state.current = next;
+        return { tex: state.tex[next], parity: next };
+    }
     /** SDF volume texture (#415): r16float 3D, cached per field
      *  object, re-uploaded on version bump; dummy 1^3 without SDF. */
     sdfTexture(sdf) {
@@ -5951,6 +6325,11 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
         };
         const clear = scene.clearColor ?? [0.02, 0.04, 0.12, 1];
         const encoder = this.device.createCommandEncoder();
+        // #413: GPU relight dispatch lands before every pass that
+        // samples the probe texture this frame.
+        const giRelit = scene.gi?.gpuRelight
+            ? this.dispatchGIRelight(encoder, scene.gi)
+            : null;
         let shadowTriangles = 0;
         const plan = shadowPlan(scene, true);
         if (plan) {
@@ -6070,7 +6449,7 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
         const envView = this.envTexture(scene.envChain).createView({
             dimension: "cube",
         });
-        const giView = this.giTexture(scene.gi).createView();
+        const giView = (giRelit?.tex ?? this.giTexture(scene.gi)).createView();
         const sdfView = this.sdfTexture(scene.sdf).createView({
             dimension: "3d",
         });
@@ -6115,7 +6494,7 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
         for (const mesh of orderedMeshes) {
             const uniforms = packSubmissionUniforms(scene, mesh);
             const mainHash = hashFloats(uniforms);
-            const bindKey = `${mainHash}|${csmHash}|${pbrHash}|${scene.gi?.version ?? 0}|${this.shadowTexGen}|sdf:${sdfKey}`;
+            const bindKey = `${mainHash}|${csmHash}|${pbrHash}|${scene.gi?.version ?? 0}|gpu${giRelit?.parity ?? -1}|${this.shadowTexGen}|sdf:${sdfKey}`;
             let bindGroup = this.bindGroupPool.get(bindKey);
             if (!bindGroup) {
                 let uniformBuffer = this.uniformPool.get(`main:${mainHash}`);
@@ -7082,10 +7461,13 @@ export async function webgpuShadowProof() {
  * visibility horizon, env miss = horizon) with a squared
  * Chebyshev weight per trilinear corner, renormalized, in
  * `sampleGIProbeGrid`, both shader mirrors, and folded into the
- * capture hit-corner weights so relight pays nothing per frame;
- * CPU relight on both lanes (no
- * lane fork) — Tier 2 compute GI remains the post-v1 path
- * (ADR-003). This is ADR-003 Tier 1 "dynamic probes", CPU edition.
+ * capture hit-corner weights so relight pays nothing per frame.
+ * Relight runs on CPU (`update`, both lanes) or, on WebGPU, as a
+ * compute dispatch over the packed capture (#413,
+ * `gpuRelightState` -> submission `gi.gpuRelight`): same cached
+ * hits, same shadow rays, same SH projection, written into the
+ * probe texture the fragment shader samples. WebGL2 keeps the
+ * CPU relight as its labelled tier fallback.
  *
  * Self-contained (no imports) so scripts/build-engine-web.mjs can
  * transpile it verbatim into apps/web/engine.js alongside
@@ -7313,6 +7695,10 @@ export function createGIProbeGrid(input) {
     const sunFlat = new Float32Array(6);
     let hasSun = false;
     let cursor = 0; // round-robin start for probesPerFrame < all
+    // #413: bumped whenever packed GPU capture data changes.
+    let captureVersion = 0;
+    let packedCapture = null;
+    let lastGpuCaptureVersion = -1;
     function capture(boxes) {
         const t0 = giNow();
         boxCount = boxes.length;
@@ -7616,6 +8002,7 @@ export function createGIProbeGrid(input) {
                 boxFlat.byteLength +
                 basisW.byteLength +
                 dirs.byteLength;
+        captureVersion++;
     }
     function refreshProbeIrradiance(useIndirect) {
         if (!useIndirect) {
@@ -7944,6 +8331,7 @@ export function createGIProbeGrid(input) {
     }
     function setSky(sky) {
         recomputeMissRadiance(sky);
+        captureVersion++;
     }
     function setEmissive(boxIndex, emissive) {
         if (!Number.isInteger(boxIndex) || boxIndex < 0 || boxIndex >= boxCount)
@@ -7960,6 +8348,67 @@ export function createGIProbeGrid(input) {
             hitEmissive[hit * 3 + 1] = e[1];
             hitEmissive[hit * 3 + 2] = e[2];
         }
+        captureVersion++;
+    }
+    /** Pack the capture cache for GPU upload (#413); cached until
+     *  captureVersion moves. Packing is O(hits) once per capture,
+     *  never per frame. */
+    function packRelightCapture() {
+        if (packedCapture && packedCapture.version === captureVersion)
+            return packedCapture;
+        const hits = new Float32Array(hitCount * 28);
+        for (let hit = 0; hit < hitCount; hit++) {
+            const o = hit * 28;
+            hits[o] = hitPos[hit * 3];
+            hits[o + 1] = hitPos[hit * 3 + 1];
+            hits[o + 2] = hitPos[hit * 3 + 2];
+            hits[o + 3] = hitNormalDir[hit];
+            hits[o + 4] = hitAlbedoOverPi[hit * 3];
+            hits[o + 5] = hitAlbedoOverPi[hit * 3 + 1];
+            hits[o + 6] = hitAlbedoOverPi[hit * 3 + 2];
+            hits[o + 7] = hitBox[hit];
+            hits[o + 8] = hitEmissive[hit * 3];
+            hits[o + 9] = hitEmissive[hit * 3 + 1];
+            hits[o + 10] = hitEmissive[hit * 3 + 2];
+            for (let c = 0; c < 8; c++) {
+                hits[o + 12 + c] = hitCorners[hit * 8 + c];
+                hits[o + 20 + c] = hitCornerW[hit * 8 + c];
+            }
+        }
+        const basis = new Float32Array(samples * 12);
+        for (let s = 0; s < samples; s++)
+            for (let k = 0; k < 9; k++)
+                basis[s * 12 + Math.floor(k / 3) * 4 + (k % 3)] = basisW[s * 9 + k];
+        const miss = new Float32Array(samples * 4);
+        for (let s = 0; s < samples; s++) {
+            miss[s * 4] = missRad[s * 3];
+            miss[s * 4 + 1] = missRad[s * 3 + 1];
+            miss[s * 4 + 2] = missRad[s * 3 + 2];
+        }
+        const boxes = new Float32Array(boxCount * 8);
+        for (let b = 0; b < boxCount; b++) {
+            boxes.set(boxFlat.subarray(b * 6, b * 6 + 3), b * 8);
+            boxes.set(boxFlat.subarray(b * 6 + 3, b * 6 + 6), b * 8 + 4);
+        }
+        const probeInfo = new Float32Array(probeCount * 8);
+        for (let probe = 0; probe < probeCount; probe++) {
+            probeInfo[probe * 8] = inside[probe];
+            probeInfo[probe * 8 + 1] = fillCount[probe];
+            for (let j = 0; j < 6; j++)
+                probeInfo[probe * 8 + 2 + j] = fillNeighbours[probe * 6 + j];
+        }
+        packedCapture = {
+            version: captureVersion,
+            probeCount,
+            samples,
+            boxCount,
+            hits,
+            basisW: basis,
+            missRad: miss,
+            boxes,
+            probeInfo,
+        };
+        return packedCapture;
     }
     capture(input.boxes);
     setLights(input.lights ?? (input.light ? [input.light] : []));
@@ -7986,6 +8435,38 @@ export function createGIProbeGrid(input) {
             stats.probesUpdated = probesPerFrame;
             stats.updateMs = giNow() - t0;
             return stats;
+        },
+        gpuRelightState(dtSeconds) {
+            const frames = Math.min(8, Math.max(0.05, (dtSeconds ?? 1 / 60) * 60));
+            const lights = new Float32Array(Math.max(1, lightCount) * 8);
+            for (let l = 0; l < lightCount; l++) {
+                lights.set(lightFlat.subarray(l * 6, l * 6 + 3), l * 8);
+                lights.set(lightFlat.subarray(l * 6 + 3, l * 6 + 6), l * 8 + 4);
+            }
+            const sun = new Float32Array(8);
+            if (hasSun) {
+                sun.set(sunFlat.subarray(0, 3), 0);
+                sun[3] = 1;
+                sun.set(sunFlat.subarray(3, 6), 4);
+            }
+            stats.probesUpdated = probeCount;
+            stats.updateMs = 0; // no CPU relight on the GPU tier
+            const capture = packRelightCapture();
+            const blend = captureVersion !== lastGpuCaptureVersion ? 0 : hysteresis ** frames;
+            lastGpuCaptureVersion = captureVersion;
+            return {
+                capture,
+                lights,
+                lightCount,
+                sun,
+                // All probes dispatch every frame: plain hysteresis, no
+                // amortization scaling (CPU round-robin converges slower
+                // per wall-clock frame; steady state identical). A capture
+                // change (sky/emissive/refresh) solves fresh (blend 0) so
+                // a moving emissive re-lights in one dispatch, not ~6
+                // hysteresis frames.
+                blend,
+            };
         },
         refreshCapture(boxes) {
             if (boxes.length === 0)

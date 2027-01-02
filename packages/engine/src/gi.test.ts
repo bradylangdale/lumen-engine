@@ -682,4 +682,54 @@ describe("real-time dynamic-light GI (cached-hit relighting)", () => {
     expect(stats.captureMs).toBeGreaterThanOrEqual(0);
     expect(total(floor(gi.grid, 0))).toBeLessThan(before);
   });
+
+  it("gpuRelightState packs the capture for compute dispatch (#413)", () => {
+    const gi = createGIProbeGrid({ ...base, light: LIGHT });
+    const state = gi.gpuRelightState(1 / 60);
+    const cap = state.capture;
+    expect(cap.probeCount).toBe(gi.stats.probeCount);
+    expect(cap.boxCount).toBe(CORNELL_BOXES.length);
+    expect(cap.hits.length).toBe(cap.probeCount * cap.samples * 28);
+    expect(cap.basisW.length).toBe(cap.samples * 12);
+    expect(cap.missRad.length).toBe(cap.samples * 4);
+    expect(cap.boxes.length).toBe(cap.boxCount * 8);
+    expect(cap.probeInfo.length).toBe(cap.probeCount * 8);
+    // Corner weights of a solid hit renormalize to 1.
+    let solid = -1;
+    for (let hit = 0; hit < cap.probeCount * cap.samples; hit++)
+      if ((cap.hits[hit * 28 + 7] ?? -1) >= 0) {
+        solid = hit;
+        break;
+      }
+    expect(solid).toBeGreaterThanOrEqual(0);
+    let wSum = 0;
+    for (let c = 0; c < 8; c++) wSum += cap.hits[solid * 28 + 20 + c] ?? 0;
+    expect(wSum).toBeCloseTo(1, 5);
+    // Lights pack as [position,0],[colour x intensity,0].
+    expect(state.lightCount).toBe(1);
+    expect(state.lights[0]).toBeCloseTo(LIGHT.position[0]);
+    expect(state.lights[4]).toBeCloseTo(LIGHT.intensity);
+    // First dispatch after capture solves fresh; steady state
+    // blends at hysteresis; emissive change re-solves fresh and
+    // bumps the capture version (buffer re-upload trigger).
+    expect(state.blend).toBe(0);
+    expect(gi.gpuRelightState(1 / 60).blend).toBeCloseTo(0.85, 5);
+    const v = cap.version;
+    gi.setEmissive(7, [3, 0.2, 0.2]);
+    const after = gi.gpuRelightState(1 / 60);
+    expect(after.capture.version).toBeGreaterThan(v);
+    expect(after.blend).toBe(0);
+    // Packed emissive carries the new value on hits of box 7.
+    let sawEmissive = false;
+    for (let hit = 0; hit < cap.probeCount * cap.samples; hit++)
+      if (
+        after.capture.hits[hit * 28 + 7] === 7 &&
+        (after.capture.hits[hit * 28 + 8] ?? 0) > 2.9
+      )
+        sawEmissive = true;
+    expect(sawEmissive).toBe(true);
+    // No CPU relight cost is reported on the GPU tier.
+    expect(gi.stats.updateMs).toBe(0);
+    expect(gi.stats.probesUpdated).toBe(cap.probeCount);
+  });
 });

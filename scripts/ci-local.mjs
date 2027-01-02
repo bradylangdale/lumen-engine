@@ -341,6 +341,12 @@ const GROUPS = [
     ],
   },
   {
+    name: 'gi-gpu-relight',
+    workflow: 'ci.yml',
+    browser: true,
+    steps: [['node', ['scripts/gi-gpu-relight-check.mjs', '--out', 'ci-local-out/gi-gpu-relight-check.json']]],
+  },
+  {
     name: 'pool',
     workflow: 'ci.yml',
     browser: true,

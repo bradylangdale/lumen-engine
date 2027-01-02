@@ -1,0 +1,533 @@
+{
+  "ok": true,
+  "lane": "webgpu",
+  "failures": [],
+  "views": {
+    "hall": {
+      "gpuFile": "C:\\Users\\brady\\candela-engine-w4\\evidence\\sponza-gi-relight\\hall-gpu.png",
+      "cpuFile": "C:\\Users\\brady\\candela-engine-w4\\evidence\\sponza-gi-relight\\hall-cpu.png",
+      "gpuWhiteFrac": 0,
+      "cpuWhiteFrac": 0,
+      "meanAbsDelta": 5.595580036046962
+    },
+    "doorway": {
+      "gpuFile": "C:\\Users\\brady\\candela-engine-w4\\evidence\\sponza-gi-relight\\doorway-gpu.png",
+      "cpuFile": "C:\\Users\\brady\\candela-engine-w4\\evidence\\sponza-gi-relight\\doorway-cpu.png",
+      "gpuWhiteFrac": 0.9739653342766184,
+      "cpuWhiteFrac": 0.9747081712062257,
+      "meanAbsDelta": 0.12316691091010157,
+      "gpuRecut": {
+        "hallDrawn": 240610,
+        "doorDrawn": 208888
+      },
+      "cpuRecut": {
+        "hallDrawn": 240610,
+        "doorDrawn": 208888
+      }
+    }
+  },
+  "gpu": {
+    "adapter": {
+      "present": true,
+      "vendor": "google",
+      "device": "0xc0de",
+      "architecture": "swiftshader",
+      "isFallbackAdapter": null
+    },
+    "report": {
+      "ok": true,
+      "lane": "webgpu",
+      "primitives": 405,
+      "captureMs": 191,
+      "giDelta": 47.32,
+      "shadowDelta": 2.39,
+      "skyTintDelta": 4.79,
+      "skyChan": {
+        "on": [
+          38.3070263671875,
+          36.295680338541665,
+          30.603572591145834
+        ],
+        "off": [
+          31.0998779296875,
+          26.726041666666667,
+          18.6086181640625
+        ]
+      },
+      "aoDelta": -1.07,
+      "aoPixDelta": 0.0033,
+      "aoCloseDelta": 10.05,
+      "aoClosePixDelta": 0.2936,
+      "settle": {
+        "initialSpeed": 4.9,
+        "finalSpeed": 0
+      },
+      "jointRange": 0.769,
+      "drawCalls": 2857,
+      "triangles": 3218132,
+      "frameMs": 516,
+      "relightMs": 17.40000009536743,
+      "relightTier": "gpu",
+      "probesRelit": 980,
+      "meshBounds": {
+        "min": [
+          -16.246,
+          -1.131,
+          -9.402
+        ],
+        "max": [
+          20.001,
+          18.757,
+          14.364
+        ]
+      },
+      "alignment": {
+        "min": [
+          6.246,
+          1.131,
+          1.402
+        ],
+        "max": [
+          10.001,
+          12.757,
+          6.364
+        ]
+      },
+      "coverage": {
+        "count": 23,
+        "uncoveredFraction": 0.020833333333333332,
+        "largestUncoveredRegion": {
+          "min": [
+            -2.5,
+            0,
+            8
+          ],
+          "max": [
+            2.5,
+            3,
+            8
+          ]
+        },
+        "unionBounds": {
+          "min": [
+            -10,
+            -0.2,
+            -8
+          ],
+          "max": [
+            10,
+            6.2,
+            8
+          ]
+        }
+      },
+      "rig": {
+        "mode": "measured",
+        "measuredBounds": {
+          "min": [
+            -16.246,
+            -1.131,
+            -9.402
+          ],
+          "max": [
+            20.001,
+            18.757,
+            10.395
+          ]
+        },
+        "interiorBounds": {
+          "min": [
+            -11.501,
+            0.001,
+            -6.149
+          ],
+          "max": [
+            11.498,
+            15.7,
+            6.151
+          ]
+        },
+        "grid": {
+          "origin": [
+            -10.679,
+            0.786,
+            -5.271
+          ],
+          "spacing": [
+            1.643,
+            1.57,
+            1.757
+          ],
+          "dims": [
+            14,
+            10,
+            7
+          ],
+          "probeCount": 980,
+          "topY": 14.915
+        },
+        "proxyCount": 33,
+        "sunDir": [
+          -0.551,
+          0.828,
+          -0.105
+        ],
+        "keyPosition": [
+          -16.762,
+          33.06,
+          -3.205
+        ],
+        "csmTarget": [
+          -0.002,
+          7.85,
+          0.001
+        ],
+        "csmHalfExtent": 15.221,
+        "csmFar": 60.884,
+        "gtaoRadius": 2.5,
+        "lightPosition": [
+          -0.002,
+          3.14,
+          0.001
+        ]
+      },
+      "error": null
+    }
+  },
+  "cpu": {
+    "adapter": {
+      "present": true,
+      "vendor": "google",
+      "device": "0xc0de",
+      "architecture": "swiftshader",
+      "isFallbackAdapter": null
+    },
+    "report": {
+      "ok": true,
+      "lane": "webgpu",
+      "primitives": 405,
+      "captureMs": 206,
+      "giDelta": 27.77,
+      "shadowDelta": 2.39,
+      "skyTintDelta": 2.05,
+      "skyChan": {
+        "on": [
+          39.00454752604167,
+          36.9471240234375,
+          31.1377685546875
+        ],
+        "off": [
+          46.070978190104164,
+          43.2818212890625,
+          36.156845703125
+        ]
+      },
+      "aoDelta": 8.17,
+      "aoPixDelta": 0.522,
+      "aoCloseDelta": 11.06,
+      "aoClosePixDelta": 0.3413,
+      "settle": {
+        "initialSpeed": 4.9,
+        "finalSpeed": 0
+      },
+      "jointRange": 0.769,
+      "drawCalls": 2857,
+      "triangles": 3218132,
+      "frameMs": 429,
+      "relightMs": 18.09999990463257,
+      "relightTier": "cpu",
+      "probesRelit": 384,
+      "meshBounds": {
+        "min": [
+          -16.246,
+          -1.131,
+          -9.402
+        ],
+        "max": [
+          20.001,
+          18.757,
+          14.364
+        ]
+      },
+      "alignment": {
+        "min": [
+          6.246,
+          1.131,
+          1.402
+        ],
+        "max": [
+          10.001,
+          12.757,
+          6.364
+        ]
+      },
+      "coverage": {
+        "count": 23,
+        "uncoveredFraction": 0.020833333333333332,
+        "largestUncoveredRegion": {
+          "min": [
+            -2.5,
+            0,
+            8
+          ],
+          "max": [
+            2.5,
+            3,
+            8
+          ]
+        },
+        "unionBounds": {
+          "min": [
+            -10,
+            -0.2,
+            -8
+          ],
+          "max": [
+            10,
+            6.2,
+            8
+          ]
+        }
+      },
+      "rig": {
+        "mode": "measured",
+        "measuredBounds": {
+          "min": [
+            -16.246,
+            -1.131,
+            -9.402
+          ],
+          "max": [
+            20.001,
+            18.757,
+            10.395
+          ]
+        },
+        "interiorBounds": {
+          "min": [
+            -11.501,
+            0.001,
+            -6.149
+          ],
+          "max": [
+            11.498,
+            15.7,
+            6.151
+          ]
+        },
+        "grid": {
+          "origin": [
+            -10.679,
+            0.786,
+            -5.271
+          ],
+          "spacing": [
+            1.643,
+            1.57,
+            1.757
+          ],
+          "dims": [
+            14,
+            10,
+            7
+          ],
+          "probeCount": 980,
+          "topY": 14.915
+        },
+        "proxyCount": 33,
+        "sunDir": [
+          -0.551,
+          0.828,
+          -0.105
+        ],
+        "keyPosition": [
+          -16.762,
+          33.06,
+          -3.205
+        ],
+        "csmTarget": [
+          -0.002,
+          7.85,
+          0.001
+        ],
+        "csmHalfExtent": 15.221,
+        "csmFar": 60.884,
+        "gtaoRadius": 2.5,
+        "lightPosition": [
+          -0.002,
+          3.14,
+          0.001
+        ]
+      },
+      "error": null
+    }
+  },
+  "webgl2": {
+    "adapter": {
+      "present": true,
+      "vendor": "google",
+      "device": "0xc0de",
+      "architecture": "swiftshader",
+      "isFallbackAdapter": null
+    },
+    "report": {
+      "ok": true,
+      "lane": "webgl2",
+      "primitives": 405,
+      "captureMs": 205,
+      "giDelta": 51.58,
+      "shadowDelta": 2.94,
+      "skyTintDelta": 2.34,
+      "skyChan": {
+        "on": [
+          66.27471354166667,
+          64.7125390625,
+          57.10112630208334
+        ],
+        "off": [
+          76.619580078125,
+          74.24863118489583,
+          65.1101904296875
+        ]
+      },
+      "aoDelta": 12.67,
+      "aoPixDelta": 0.6999,
+      "aoCloseDelta": 19.49,
+      "aoClosePixDelta": 0.6122,
+      "settle": {
+        "initialSpeed": 4.9,
+        "finalSpeed": 0
+      },
+      "jointRange": 0.769,
+      "drawCalls": 2857,
+      "triangles": 3218132,
+      "frameMs": 271,
+      "relightMs": 17.200000047683716,
+      "relightTier": "cpu",
+      "probesRelit": 384,
+      "meshBounds": {
+        "min": [
+          -16.246,
+          -1.131,
+          -9.402
+        ],
+        "max": [
+          20.001,
+          18.757,
+          14.364
+        ]
+      },
+      "alignment": {
+        "min": [
+          6.246,
+          1.131,
+          1.402
+        ],
+        "max": [
+          10.001,
+          12.757,
+          6.364
+        ]
+      },
+      "coverage": {
+        "count": 23,
+        "uncoveredFraction": 0.020833333333333332,
+        "largestUncoveredRegion": {
+          "min": [
+            -2.5,
+            0,
+            8
+          ],
+          "max": [
+            2.5,
+            3,
+            8
+          ]
+        },
+        "unionBounds": {
+          "min": [
+            -10,
+            -0.2,
+            -8
+          ],
+          "max": [
+            10,
+            6.2,
+            8
+          ]
+        }
+      },
+      "rig": {
+        "mode": "measured",
+        "measuredBounds": {
+          "min": [
+            -16.246,
+            -1.131,
+            -9.402
+          ],
+          "max": [
+            20.001,
+            18.757,
+            10.395
+          ]
+        },
+        "interiorBounds": {
+          "min": [
+            -11.501,
+            0.001,
+            -6.149
+          ],
+          "max": [
+            11.498,
+            15.7,
+            6.151
+          ]
+        },
+        "grid": {
+          "origin": [
+            -10.679,
+            0.786,
+            -5.271
+          ],
+          "spacing": [
+            1.643,
+            1.57,
+            1.757
+          ],
+          "dims": [
+            14,
+            10,
+            7
+          ],
+          "probeCount": 980,
+          "topY": 14.915
+        },
+        "proxyCount": 33,
+        "sunDir": [
+          -0.551,
+          0.828,
+          -0.105
+        ],
+        "keyPosition": [
+          -16.762,
+          33.06,
+          -3.205
+        ],
+        "csmTarget": [
+          -0.002,
+          7.85,
+          0.001
+        ],
+        "csmHalfExtent": 15.221,
+        "csmFar": 60.884,
+        "gtaoRadius": 2.5,
+        "lightPosition": [
+          -0.002,
+          3.14,
+          0.001
+        ]
+      },
+      "error": null
+    }
+  }
+}

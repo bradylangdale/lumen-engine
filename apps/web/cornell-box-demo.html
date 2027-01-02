@@ -13,8 +13,10 @@
      the bleed is gone. That comparison is the demo.
      Limits, honestly: capture geometry is static boxes (the room
      and blocks); dynamic objects receive GI but contribute only
-     after refreshCapture; relight is CPU (192 of 384 probes per
-     frame here, round-robin) on both WebGL2 and WebGPU lanes.
+     after refreshCapture; relight is GPU compute on WebGPU
+     (#413, all 384 probes dispatched per frame) or CPU
+     (192 of 384 probes per frame, round-robin) — the toggle /
+     ?relight=cpu|gpu picks, WebGL2 is CPU-only labelled fallback.
      Contract: window.__candelaCornell (+ window.__candela,
      CORNELL_JSON line in #out) reports lane, GI state, light
      position/colour, capture/GI-update/frame ms, probe count and
@@ -55,6 +57,7 @@ used to leak through (#250). Drag the scene to orbit the camera.</p>
 <canvas id="scene" width="960" height="720"></canvas>
 <div class="controls">
 <button id="gi-toggle" type="button" aria-pressed="true">GI on</button>
+<button id="relight-toggle" type="button" aria-pressed="true">GI relight: GPU</button>
 <button id="shadow-toggle" type="button" aria-pressed="true">Shadows on</button>
 <button id="sdf-toggle" type="button" aria-pressed="false">SDF soft shadow/AO off</button>
 <button id="animate-toggle" type="button" aria-pressed="true">Light orbiting</button>
@@ -89,6 +92,10 @@ const readoutEl = document.querySelector('#readout');
 const canvas = document.querySelector('#scene');
 const params = new URLSearchParams(location.search);
 const api = params.get('api') === 'webgpu' ? 'webgpu' : 'webgl2';
+// Headless gates may shrink the canvas (?w=&h=): SwiftShader
+// raster cost scales with pixels, GI probe work does not.
+if (params.has('w')) canvas.width = Number(params.get('w'));
+if (params.has('h')) canvas.height = Number(params.get('h'));
 
 // Scene definition shared by the GI capture (boxes) and the render
 // meshes, so what bleeds is exactly what you see.
@@ -111,6 +118,7 @@ const settings = {
   sdfOn: params.get('sdf') === '1', sdfFlat: params.get('sdf') === 'flat',
   giIntensity: 1, lightIntensity: 1.05,
   animate: params.get('animate') !== '0',
+  relightGpu: params.get('relight') !== 'cpu',
   lightColor: [1, 1, 1],
   lightPosition: [0, 2.55, 0.6],
 };
@@ -248,9 +256,16 @@ function publish(renderer, stats) {
     captureBytes: gi.stats.captureBytes,
     giUpdateMs: +gi.stats.updateMs.toFixed(2),
     frameMs: +frameMs.toFixed(2),
+    // #413: CPU dispatch-submission cost (EMA, ms) of the two
+    // compute passes; null on WebGL2 / CPU tier (no dispatch).
+    gpuRelightMs: renderer.giRelightDispatchMs != null
+      ? +renderer.giRelightDispatchMs.toFixed(3) : null,
     probesUpdated: gi.stats.probesUpdated,
     probeCount: gi.stats.probeCount, bounces: grid.bounces,
     version: grid.version,
+    relightTier: settings.relightGpu && renderer.backend === 'webgpu'
+      ? 'gpu' : 'cpu',
+    gpuDispatch: params.get('gpuDispatch') !== 'off',
     floorNearRed: floorTint(-1.7), floorCentre: floorTint(0),
     floorNearGreen: floorTint(1.7),
     drawCalls: stats?.drawCalls ?? null,
@@ -264,7 +279,8 @@ function publish(renderer, stats) {
     `${settings.shadowsOn ? 'on' : 'off'} · light ` +
     `[${state.lightPosition.join(', ')}]${settings.animate ? ' (orbiting)' : ''}` +
     ` · intensity ${settings.lightIntensity.toFixed(2)}\n` +
-    `frame ${state.frameMs} ms · GI relight ${state.giUpdateMs} ms ` +
+    `frame ${state.frameMs} ms · GI relight ${state.relightTier} ` +
+    `${state.giUpdateMs} ms CPU ` +
     `(${state.probesUpdated}/${state.probeCount} probes, capture ` +
     `${state.captureMs} ms once)\n` +
     `floor irradiance near red ${JSON.stringify(state.floorNearRed)}` +
@@ -326,8 +342,11 @@ try {
   syncControls();
 
   let phase = 0;
+  let paused = false;
+  window.__candelaCornellSetPaused = (on) => { paused = !!on; };
   let last = performance.now();
   const render = (now) => {
+    if (paused) { requestAnimationFrame(render); return; }
     const frameStart = performance.now();
     const realDt = Math.max(0.001, (now - last) / 1000);
     const dt = Math.min(0.1, realDt);
@@ -351,7 +370,13 @@ try {
     // Relight GI under the current light: no debounce, no re-bake.
     gi.setLights([{ position: settings.lightPosition,
       color: settings.lightColor, intensity: settings.lightIntensity }]);
-    gi.update(dt);
+    if (settings.relightGpu && renderer.backend === 'webgpu') {
+      giSubmission.gpuRelight = { ...gi.gpuRelightState(dt),
+        enabled: params.get('gpuDispatch') !== 'off' };
+    } else {
+      delete giSubmission.gpuRelight;
+      gi.update(dt);
+    }
     giSubmission.version = grid.version;
     giSubmission.intensity = settings.giOn ? settings.giIntensity : 0;
     lightMarker.model = multiply(
@@ -385,6 +410,23 @@ try {
   if (!settings.shadowsOn) window.__candelaCornellSetShadows(false);
   shadowToggle.addEventListener('click', () =>
     window.__candelaCornellSetShadows(!settings.shadowsOn));
+  const relightToggle = document.querySelector('#relight-toggle');
+  const syncRelightToggle = () => {
+    const gpu = settings.relightGpu && renderer.backend === 'webgpu';
+    relightToggle.setAttribute('aria-pressed', String(gpu));
+    relightToggle.textContent = gpu ? 'GI relight: GPU'
+      : 'GI relight: CPU' +
+        (renderer.backend === 'webgl2' ? ' (WebGL2 fallback)' : '');
+  };
+  syncRelightToggle();
+  relightToggle.addEventListener('click', () => {
+    settings.relightGpu = !settings.relightGpu;
+    syncRelightToggle();
+  });
+  window.__candelaCornellSetRelight = (gpu) => {
+    settings.relightGpu = !!gpu;
+    syncRelightToggle();
+  };
   if (settings.sdfOn || settings.sdfFlat)
     window.__candelaCornellSetSDF(true, settings.sdfFlat);
   document.querySelector('#sdf-toggle').addEventListener('click', () =>

@@ -18,6 +18,7 @@
 <canvas id="scene" width="960" height="640"></canvas>
 <div id="controls">
   <label>GI <input id="giToggle" type="checkbox" checked></label>
+  <label>GI relight: GPU <input id="giRelightToggle" type="checkbox" checked></label>
   <label>Shadows <input id="shadowToggle" type="checkbox" checked></label>
   <label>GTAO <input id="aoToggle" type="checkbox" checked></label>
   <label>Light colour <input id="lightColor" type="color" value="#ffffff"></label>
@@ -62,6 +63,7 @@ const params = new URLSearchParams(location.search);
 const api = params.get('api') ?? 'auto';
 const ASSET = params.get('asset') ?? 'sponza/sponza-derivative.gltf';
 if (params.get('ao') === 'off') document.querySelector('#aoToggle').checked = false;
+if (params.get('relight') === 'cpu') document.querySelector('#giRelightToggle').checked = false;
 if (params.get('cluster') === 'on') document.querySelector('#clusterToggle').checked = true;
 // #434: ?rig=legacy reproduces the pre-rig hand-guessed constants
 // (negative control); default derives the rig from measured bounds.
@@ -364,7 +366,7 @@ async function main() {
   };
   stage('renderer init', 85);
   const renderer = await createEngineRenderer(canvas, { api: api === 'auto' ? undefined : api, deferPresentUntilSample: true });
-  laneEl.textContent = `Lane: ${renderer.backend} — merged shading, rig ${rig.mode}, GI ${document.querySelector('#giToggle').checked ? 'on' : 'off'}`;
+  laneEl.textContent = `Lane: ${renderer.backend} — merged shading, rig ${rig.mode}, GI ${document.querySelector('#giToggle').checked ? 'on' : 'off'}, GI relight ${renderer.backend === 'webgpu' && document.querySelector('#giRelightToggle').checked ? 'GPU compute' : 'CPU' + (renderer.backend === 'webgl2' ? ' (WebGL2 fallback tier)' : '')}`;
   statusEl.textContent = 'Ready';
 
   // --- CSM key light (#434: sun placement + cascade fit from rig) ---
@@ -490,8 +492,24 @@ async function main() {
     const giOn = document.querySelector('#giToggle').checked;
     const shadowOn = document.querySelector('#shadowToggle').checked;
     gi.setLights([{ position: [lightState.x, lightState.y, lightState.z], color: lightState.color, intensity: lightState.intensity }]);
-    const giStats = gi.update(1 / 60);
-    lastGiMs = giStats?.updateMs ?? null;
+    // #413: GPU relight tier (WebGPU compute dispatch) vs CPU
+    // relight. WebGL2 has no compute: CPU is its labelled
+    // fallback, never a silent parity claim.
+    const gpuRelight = renderer.backend === 'webgpu' &&
+      document.querySelector('#giRelightToggle').checked;
+    let giStats;
+    if (gpuRelight) {
+      const t0 = performance.now();
+      giSubmission.gpuRelight = { ...gi.gpuRelightState(1 / 60),
+        enabled: params.get('gpuDispatch') !== 'off' };
+      giStats = gi.stats;
+      lastGiMs = Math.round((performance.now() - t0) * 100) / 100;
+    } else {
+      delete giSubmission.gpuRelight;
+      giStats = gi.update(1 / 60);
+      lastGiMs = giStats?.updateMs ?? null;
+    }
+    window.__sponzaRelight = gpuRelight ? 'gpu' : 'cpu';
     // Stable giSubmission: version/intensity in place only (#368);
     // identity is the cache key, so never reallocate this object.
     giSubmission.version = gi.grid.version;
@@ -550,7 +568,7 @@ async function main() {
       const elapsed = performance.now() - perfWindowStart;
       const fps = Math.round(1000 * perfFrames / Math.max(elapsed, 1));
       perfWindowStart = performance.now(); perfFrames = 0;
-      perfEl.textContent = `perf: ${fps} fps, frame ${lastFrameMs} ms, GI ${lastGiMs ?? '?'} ms, ${stats?.drawCalls ?? '?'} draw calls, ${stats?.triangles ?? '?'} tris`;
+      perfEl.textContent = `perf: ${fps} fps, frame ${lastFrameMs} ms, GI relight (${window.__sponzaRelight ?? 'cpu'}) ${lastGiMs ?? '?'} ms CPU, ${stats?.drawCalls ?? '?'} draw calls, ${stats?.triangles ?? '?'} tris`;
     }
     requestAnimationFrame(frame);
   }
@@ -730,7 +748,7 @@ async function main() {
       lane: renderer.backend, primitives: scene.meshes.length,
       captureMs, giDelta, shadowDelta, skyTintDelta, skyChan, aoDelta, aoPixDelta, aoCloseDelta, aoClosePixDelta, settle, jointRange,
       drawCalls: firstStats?.drawCalls ?? null, triangles: firstStats?.triangles ?? null, frameMs: proofFrameMs,
-      relightMs, probesRelit: relightStats?.probesUpdated ?? null, meshBounds, alignment, coverage, rig: rigCounters,
+      relightMs, relightTier: window.__sponzaRelight ?? 'cpu', probesRelit: relightStats?.probesUpdated ?? null, meshBounds, alignment, coverage, rig: rigCounters,
       error: null,
     };
     log(`sponza report: ${JSON.stringify(window.__sponzaReport)}`);

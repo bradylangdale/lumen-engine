@@ -20,13 +20,19 @@ import type {
   SubmissionBackend,
   SubmissionGeometry,
   SubmissionGI,
+  SubmissionGIRelight,
   SubmissionMesh,
   SubmissionSample,
   SubmissionScene,
   SubmissionSDF,
 } from "./submission";
 import { FALLBACK_TEX_KEY } from "./submission";
-import { AO_WGSL, UPSAMPLE_WGSL, WGSL } from "./submission-shaders";
+import {
+  AO_WGSL,
+  GI_RELIGHT_WGSL,
+  UPSAMPLE_WGSL,
+  WGSL,
+} from "./submission-shaders";
 import {
   packPointShadowUniforms,
   shadowDrawCalls,
@@ -111,6 +117,16 @@ export class WebGPURenderer implements EngineRenderer {
   private dummyEnv: any;
   private giTextures = new WeakMap<object, any>();
   private giVersions = new WeakMap<object, number>();
+  // #413 GPU relight: per-gi-object ping-pong SH2 textures +
+  // packed-capture storage buffers; pipeline/layout shared.
+  private giRelightStates = new WeakMap<object, any>();
+  // #413: CPU-side dispatch-submission cost (ms, EMA) of the two
+  // compute passes only — set up / bind-group creation excluded.
+  // GPU execution is not timestamped; this is the submit budget.
+  giRelightDispatchMs = 0;
+  private giRelightPipeline: any;
+  private giIrradiancePipeline: any;
+  private giRelightLayout: any;
   private dummyGi: any;
   private sdfTextures = new WeakMap<object, any>();
   private sdfVersions = new WeakMap<object, number>();
@@ -790,6 +806,206 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     return tex;
   }
 
+  /**
+   * GPU-compute GI relight (#413): dispatch one compute thread per
+   * probe over the packed capture into the ping-pong SH2 texture
+   * the fragment shader samples. Capture buffers upload once per
+   * capture version; per frame only the uniform + lights buffers
+   * are written (no CPU relight, no probe-texture re-upload).
+   * Returns the texture holding this frame's coefficients and its
+   * ping-pong parity (bind-group pool key). `enabled: false`
+   * skips dispatch — coefficients go stale (negative control).
+   */
+  private dispatchGIRelight(
+    encoder: any,
+    gi: SubmissionGI,
+  ): { tex: any; parity: number } {
+    const relight = gi.gpuRelight as SubmissionGIRelight;
+    const cap = relight.capture;
+    let state = this.giRelightStates.get(gi);
+    const uploadCoefficients = (tex: any) => {
+      const data = new Float32Array(9 * cap.probeCount * 4);
+      for (let probe = 0; probe < cap.probeCount; probe++)
+        for (let k = 0; k < 9; k++) {
+          const dst = (probe * 9 + k) * 4;
+          data[dst] = gi.coefficients[probe * 27 + k * 3] ?? 0;
+          data[dst + 1] = gi.coefficients[probe * 27 + k * 3 + 1] ?? 0;
+          data[dst + 2] = gi.coefficients[probe * 27 + k * 3 + 2] ?? 0;
+          data[dst + 3] = gi.visibility?.[probe * 9 + k] ?? -1;
+        }
+      this.device.queue.writeTexture(
+        { texture: tex },
+        data,
+        { bytesPerRow: 9 * 16, rowsPerImage: cap.probeCount },
+        [9, cap.probeCount, 1],
+      );
+    };
+    if (
+      !state ||
+      state.captureVersion !== cap.version ||
+      state.probeCount !== cap.probeCount
+    ) {
+      const storage = (data: Float32Array) => {
+        const buf = this.device.createBuffer({
+          size: Math.max(16, data.byteLength),
+          usage: 0x80 | 0x08, // STORAGE | COPY_DST
+        });
+        this.device.queue.writeBuffer(buf, 0, data);
+        return buf;
+      };
+      const mkTex = () =>
+        this.device.createTexture({
+          size: [9, cap.probeCount],
+          format: "rgba32float",
+          // TEXTURE_BINDING | STORAGE_BINDING | COPY_DST
+          usage: 0x04 | 0x08 | 0x02,
+        });
+      state = {
+        captureVersion: cap.version,
+        probeCount: cap.probeCount,
+        cpuVersion: gi.version ?? 0,
+        tex: [mkTex(), mkTex()],
+        current: 0,
+        hits: storage(cap.hits),
+        basisW: storage(cap.basisW),
+        missRad: storage(cap.missRad),
+        boxes: storage(cap.boxes),
+        probeInfo: storage(cap.probeInfo),
+        lights: null,
+        lightsCapacity: 0,
+        uniform: this.device.createBuffer({
+          size: 64,
+          usage: 0x40 | 0x08, // UNIFORM | COPY_DST
+        }),
+        bindGroups: [null, null],
+        probeIrr: this.device.createBuffer({
+          size: cap.probeCount * 6 * 16,
+          usage: 0x80 | 0x08, // STORAGE | COPY_DST
+        }),
+      };
+      uploadCoefficients(state.tex[0]);
+      uploadCoefficients(state.tex[1]);
+      this.giRelightStates.set(gi, state);
+    } else if ((gi.version ?? 0) !== state.cpuVersion) {
+      // CPU relight ran since the last dispatch (toggle back to
+      // GPU): reseed both ping-pong textures from the fresh CPU
+      // coefficients instead of resuming from stale GPU state.
+      state.cpuVersion = gi.version ?? 0;
+      uploadCoefficients(state.tex[0]);
+      uploadCoefficients(state.tex[1]);
+    }
+    if (relight.enabled === false)
+      return { tex: state.tex[state.current], parity: state.current };
+    if (!this.giRelightPipeline) {
+      this.giRelightLayout = this.device.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: 0x4, buffer: { type: "uniform" } },
+          ...[1, 2, 3, 4, 5, 6].map((binding) => ({
+            binding,
+            visibility: 0x4, // COMPUTE
+            buffer: { type: "read-only-storage" },
+          })),
+          {
+            binding: 7,
+            visibility: 0x4,
+            texture: { sampleType: "unfilterable-float", viewDimension: "2d" },
+          },
+          {
+            binding: 8,
+            visibility: 0x4,
+            storageTexture: {
+              access: "write-only",
+              format: "rgba32float",
+              viewDimension: "2d",
+            },
+          },
+          {
+            binding: 9,
+            visibility: 0x4,
+            buffer: { type: "storage" },
+          },
+        ],
+      });
+      this.giRelightPipeline = this.device.createComputePipeline({
+        layout: this.device.createPipelineLayout({
+          bindGroupLayouts: [this.giRelightLayout],
+        }),
+        compute: {
+          module: this.device.createShaderModule({
+            code: GI_RELIGHT_WGSL,
+          }),
+          entryPoint: "relight",
+        },
+      });
+      this.giIrradiancePipeline = this.device.createComputePipeline({
+        layout: this.device.createPipelineLayout({
+          bindGroupLayouts: [this.giRelightLayout],
+        }),
+        compute: {
+          module: this.device.createShaderModule({
+            code: GI_RELIGHT_WGSL,
+          }),
+          entryPoint: "probeIrradiance",
+        },
+      });
+    }
+    if (state.lightsCapacity < relight.lights.byteLength) {
+      state.lightsCapacity = Math.max(32, relight.lights.byteLength);
+      state.lights = this.device.createBuffer({
+        size: state.lightsCapacity,
+        usage: 0x80 | 0x08,
+      });
+      state.bindGroups = [null, null];
+    }
+    this.device.queue.writeBuffer(state.lights, 0, relight.lights);
+    const uniform = new ArrayBuffer(64);
+    const u32 = new Uint32Array(uniform);
+    const f32 = new Float32Array(uniform);
+    u32[0] = cap.probeCount;
+    u32[1] = cap.samples;
+    u32[2] = cap.boxCount;
+    u32[3] = relight.lightCount;
+    f32[4] = relight.blend;
+    f32.set(relight.sun.subarray(0, 8), 8);
+    this.device.queue.writeBuffer(state.uniform, 0, uniform);
+    const prev = state.current;
+    const next = 1 - prev;
+    if (!state.bindGroups[prev]) {
+      state.bindGroups[prev] = this.device.createBindGroup({
+        layout: this.giRelightLayout,
+        entries: [
+          { binding: 0, resource: { buffer: state.uniform } },
+          { binding: 1, resource: { buffer: state.hits } },
+          { binding: 2, resource: { buffer: state.basisW } },
+          { binding: 3, resource: { buffer: state.missRad } },
+          { binding: 4, resource: { buffer: state.boxes } },
+          { binding: 5, resource: { buffer: state.probeInfo } },
+          { binding: 6, resource: { buffer: state.lights } },
+          { binding: 7, resource: state.tex[prev].createView() },
+          { binding: 8, resource: state.tex[next].createView() },
+          { binding: 9, resource: { buffer: state.probeIrr } },
+        ],
+      });
+    }
+    const workgroups = Math.ceil(cap.probeCount / 64);
+    const dispatchStart = performance.now();
+    const irrPass = encoder.beginComputePass();
+    irrPass.setPipeline(this.giIrradiancePipeline);
+    irrPass.setBindGroup(0, state.bindGroups[prev]);
+    irrPass.dispatchWorkgroups(workgroups);
+    irrPass.end();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.giRelightPipeline);
+    pass.setBindGroup(0, state.bindGroups[prev]);
+    pass.dispatchWorkgroups(workgroups);
+    pass.end();
+    this.giRelightDispatchMs =
+      this.giRelightDispatchMs * 0.9 +
+      (performance.now() - dispatchStart) * 0.1;
+    state.current = next;
+    return { tex: state.tex[next], parity: next };
+  }
+
   /** SDF volume texture (#415): r16float 3D, cached per field
    *  object, re-uploaded on version bump; dummy 1^3 without SDF. */
   private sdfTexture(sdf: SubmissionSDF | undefined) {
@@ -865,6 +1081,11 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     };
     const clear = scene.clearColor ?? [0.02, 0.04, 0.12, 1];
     const encoder = this.device.createCommandEncoder();
+    // #413: GPU relight dispatch lands before every pass that
+    // samples the probe texture this frame.
+    const giRelit = scene.gi?.gpuRelight
+      ? this.dispatchGIRelight(encoder, scene.gi)
+      : null;
     let shadowTriangles = 0;
     const plan = shadowPlan(scene, true);
     if (plan) {
@@ -998,7 +1219,7 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     const envView = this.envTexture(scene.envChain).createView({
       dimension: "cube",
     });
-    const giView = this.giTexture(scene.gi).createView();
+    const giView = (giRelit?.tex ?? this.giTexture(scene.gi)).createView();
     const sdfView = this.sdfTexture(scene.sdf).createView({
       dimension: "3d",
     });
@@ -1045,7 +1266,7 @@ struct DepthOut { @builtin(position) pos: vec4f, @location(3) uv: vec2f }
     for (const mesh of orderedMeshes) {
       const uniforms = packSubmissionUniforms(scene, mesh);
       const mainHash = hashFloats(uniforms);
-      const bindKey = `${mainHash}|${csmHash}|${pbrHash}|${scene.gi?.version ?? 0}|${this.shadowTexGen}|sdf:${sdfKey}`;
+      const bindKey = `${mainHash}|${csmHash}|${pbrHash}|${scene.gi?.version ?? 0}|gpu${giRelit?.parity ?? -1}|${this.shadowTexGen}|sdf:${sdfKey}`;
       let bindGroup = this.bindGroupPool.get(bindKey);
       if (!bindGroup) {
         let uniformBuffer = this.uniformPool.get(`main:${mainHash}`);

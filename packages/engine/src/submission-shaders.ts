@@ -661,6 +661,182 @@ fn lum(rgb: vec3f) -> f32 { return 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rg
     vec2f(0.06711056, 0.00583715))));
   return vec4f(centerColor * (sum / max(wsum, 1e-6)) + (ign - 0.5) / 255.0, 1.0); }`;
 
+/**
+ * GI relight compute (#413): one thread per probe over the packed
+ * capture (gi.ts GIRelightCapture), mirroring the CPU relight in
+ * gi.ts exactly — cached-hit direct (shadow-ray occluded point
+ * lights + sun), previous-grid indirect feedback through the
+ * visibility-folded trilinear corners, SH2 projection with the
+ * precomputed basis weights, hysteresis blend against the previous
+ * texture. Reads prevTex (textureLoad), writes nextTex (storage);
+ * alpha (visibility moments) is carried through unchanged.
+ * Inside-geometry probes average their valid neighbours' previous
+ * coefficients (CPU averages the fresh ones; one frame of lag at
+ * hysteresis rates, steady state identical).
+ */
+export const GI_RELIGHT_WGSL = /* wgsl */ `
+struct RelightUniforms {
+  probeCount: u32, samples: u32, boxCount: u32, lightCount: u32,
+  blend: f32, pad0: f32, pad1: f32, pad2: f32,
+  sunDir: vec4f, sunColor: vec4f,
+}
+@group(0) @binding(0) var<uniform> u: RelightUniforms;
+@group(0) @binding(1) var<storage, read> hits: array<vec4f>;
+@group(0) @binding(2) var<storage, read> basisW: array<vec4f>;
+@group(0) @binding(3) var<storage, read> missRad: array<vec4f>;
+@group(0) @binding(4) var<storage, read> boxes: array<vec4f>;
+@group(0) @binding(5) var<storage, read> probeInfo: array<vec4f>;
+@group(0) @binding(6) var<storage, read> lights: array<vec4f>;
+@group(0) @binding(7) var prevTex: texture_2d<f32>;
+@group(0) @binding(8) var nextTex: texture_storage_2d<rgba32float, write>;
+@group(0) @binding(9) var<storage, read_write> probeIrr: array<vec4f>;
+
+fn axisNormal(ndir: i32) -> vec3f {
+  let axis = ndir / 2;
+  let sign = select(-1.0, 1.0, (ndir % 2) == 1);
+  var n = vec3f(0.0);
+  if (axis == 0) { n.x = sign; } else if (axis == 1) { n.y = sign; }
+  else { n.z = sign; }
+  return n;
+}
+fn shBasis(n: vec3f) -> array<f32, 9> {
+  return array<f32, 9>(0.28209479, 0.48860252*n.y, 0.48860252*n.z,
+    0.48860252*n.x, 1.158825*(n.x*n.x - n.y*n.y), 2.31765*n.x*n.y,
+    2.31765*n.z*n.x, 2.31765*n.y*n.z, 0.15769568*(3.0*n.z*n.z - 1.0));
+}
+fn occluded(o: vec3f, invL: vec3f, maxT: f32, ownBox: i32) -> bool {
+  for (var b = 0u; b < u.boxCount; b = b + 1u) {
+    if (i32(b) == ownBox) { continue; }
+    let mn = boxes[b * 2u].xyz;
+    let mx = boxes[b * 2u + 1u].xyz;
+    let t1 = (mn - o) * invL;
+    let t2 = (mx - o) * invL;
+    let tMin = max(max(min(t1.x, t2.x), min(t1.y, t2.y)), min(t1.z, t2.z));
+    let tMax = min(min(max(t1.x, t2.x), max(t1.y, t2.y)), max(t1.z, t2.z));
+    if (tMin > 0.000001 && tMin <= tMax && tMin < maxT) { return true; }
+  }
+  return false;
+}
+fn invComp(v: f32) -> f32 { return select(1.0 / v, 1e9, v == 0.0); }
+
+// Pass 1: per-probe irradiance for the 6 axis normals from the
+// previous coefficients (mirrors CPU refreshProbeIrradiance), so
+// pass 2's indirect term is 8 buffer reads per hit, not 72
+// texture loads.
+@compute @workgroup_size(64)
+fn probeIrradiance(@builtin(global_invocation_id) gid: vec3u) {
+  let probe = gid.x;
+  if (probe >= u.probeCount) { return; }
+  for (var dir = 0; dir < 6; dir = dir + 1) {
+    let basis = shBasis(axisNormal(dir));
+    var irr = vec3f(0.0);
+    for (var k = 0; k < 9; k = k + 1) {
+      irr += basis[k]
+        * textureLoad(prevTex, vec2i(k, i32(probe)), 0).rgb;
+    }
+    probeIrr[probe * 6u + u32(dir)] = vec4f(irr, 0.0);
+  }
+}
+
+@compute @workgroup_size(64)
+fn relight(@builtin(global_invocation_id) gid: vec3u) {
+  let probe = gid.x;
+  if (probe >= u.probeCount) { return; }
+  let info0 = probeInfo[probe * 2u];
+  let info1 = probeInfo[probe * 2u + 1u];
+  var acc = array<vec3f, 9>(vec3f(0.0), vec3f(0.0), vec3f(0.0),
+    vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0),
+    vec3f(0.0));
+  if (info0.x > 0.5) {
+    // Inside geometry: neighbour fill from previous coefficients.
+    let fillCount = i32(info0.y);
+    if (fillCount > 0) {
+      let neighbours = array<i32, 6>(i32(info0.z), i32(info0.w),
+        i32(info1.x), i32(info1.y), i32(info1.z), i32(info1.w));
+      for (var j = 0; j < fillCount; j = j + 1) {
+        for (var k = 0; k < 9; k = k + 1) {
+          acc[k] += textureLoad(prevTex,
+            vec2i(k, neighbours[j]), 0).rgb / f32(fillCount);
+        }
+      }
+    }
+  } else {
+    for (var s = 0u; s < u.samples; s = s + 1u) {
+      let hit = (probe * u.samples + s) * 7u;
+      let posNdir = hits[hit];
+      let albedoBox = hits[hit + 1u];
+      var rad = vec3f(0.0);
+      if (albedoBox.w < -0.5) {
+        rad = missRad[s].xyz;
+        if (all(rad == vec3f(0.0))) { continue; }
+      } else {
+        let hp = posNdir.xyz;
+        let n = axisNormal(i32(posNdir.w));
+        var direct = vec3f(0.0);
+        for (var l = 0u; l < u.lightCount; l = l + 1u) {
+          let toLight = lights[l * 2u].xyz - hp;
+          let dist2 = dot(toLight, toLight);
+          if (dist2 < 1e-12) { continue; }
+          let dist = sqrt(dist2);
+          let ld = toLight / dist;
+          let ndl = dot(n, ld);
+          if (ndl <= 0.0) { continue; }
+          let invL = vec3f(invComp(ld.x), invComp(ld.y), invComp(ld.z));
+          if (occluded(hp + n * 0.0001, invL, dist - 0.0001,
+              i32(albedoBox.w))) { continue; }
+          direct += lights[l * 2u + 1u].xyz * (ndl / (1.0 + 0.12 * dist2));
+        }
+        if (u.sunDir.w > 0.5) {
+          let sd = u.sunDir.xyz;
+          let sundl = dot(n, sd);
+          if (sundl > 0.0) {
+            let invL = vec3f(invComp(sd.x), invComp(sd.y), invComp(sd.z));
+            if (!occluded(hp + n * 0.0001, invL, 1e30,
+                i32(albedoBox.w))) {
+              direct += u.sunColor.xyz * sundl;
+            }
+          }
+        }
+        // Indirect: previous grid at the hit point, axis-normal
+        // irradiance per visibility-folded trilinear corner.
+        var indirect = vec3f(0.0);
+        let corners0 = hits[hit + 3u];
+        let corners1 = hits[hit + 4u];
+        let weights0 = hits[hit + 5u];
+        let weights1 = hits[hit + 6u];
+        let cornerIdx = array<i32, 8>(i32(corners0.x), i32(corners0.y),
+          i32(corners0.z), i32(corners0.w), i32(corners1.x),
+          i32(corners1.y), i32(corners1.z), i32(corners1.w));
+        let cornerW = array<f32, 8>(weights0.x, weights0.y, weights0.z,
+          weights0.w, weights1.x, weights1.y, weights1.z, weights1.w);
+        for (var c = 0; c < 8; c = c + 1) {
+          let w = cornerW[c];
+          if (w == 0.0) { continue; }
+          indirect += w * probeIrr[
+            u32(cornerIdx[c]) * 6u + u32(posNdir.w)].xyz;
+        }
+        indirect = max(indirect, vec3f(0.0));
+        rad = albedoBox.xyz * (direct + indirect) + hits[hit + 2u].xyz;
+      }
+      let bw0 = basisW[s * 3u];
+      let bw1 = basisW[s * 3u + 1u];
+      let bw2 = basisW[s * 3u + 2u];
+      let weights = array<f32, 9>(bw0.x, bw0.y, bw0.z, bw1.x, bw1.y,
+        bw1.z, bw2.x, bw2.y, bw2.z);
+      for (var k = 0; k < 9; k = k + 1) { acc[k] += rad * weights[k]; }
+    }
+  }
+  let keep = select(0.0, u.blend, info0.x < 0.5);
+  for (var k = 0; k < 9; k = k + 1) {
+    let prev = textureLoad(prevTex, vec2i(k, i32(probe)), 0);
+    let fresh = acc[k];
+    let value = keep * prev.rgb + (1.0 - keep) * fresh;
+    textureStore(nextTex, vec2i(k, i32(probe)),
+      vec4f(value, prev.a));
+  }
+}
+`;
+
 /** WebGL2 lane vertex shader (GLSL). */
 export const GLSL_VERT = `#version 300 es
 layout(location=0) in vec3 position;
